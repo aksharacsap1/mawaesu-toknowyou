@@ -399,6 +399,11 @@ body.dark .inbox-affirmation{background:#34473f;border-left-color:#dbe9df}
 .intentions-panel{min-height:280px}.intentions-panel input{margin:10px 0}.intention{display:flex;align-items:flex-start;gap:9px;padding:8px 0;border-bottom:1px solid #ece7da}
 .intention input{width:17px;margin:3px 0}.intention label{flex:1}.intention.complete label{text-decoration:line-through;color:var(--muted)}
 .intention button{border:0;background:none;color:var(--muted);cursor:pointer}
+.incomplete-intentions{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.incomplete-intentions h3{margin:0 0 6px;font-size:1rem}
+.incomplete-intention-list .intention{padding:6px 0}
+.incomplete-intention-list .intention label{display:grid;gap:2px}
+.intention-date{color:var(--muted);font-size:.78rem}
 .dashboard-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:18px}
 .tile{min-height:150px}.tile p{color:var(--muted);line-height:1.55}.tile-link{border:0;background:none;padding:0;font-weight:850;color:var(--forest);cursor:pointer}
 .quick-capture{display:grid;grid-template-columns:1fr auto;gap:8px}.quick-capture textarea{min-height:74px}

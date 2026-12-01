@@ -450,6 +450,7 @@ function renderHome() {
       </article>
       <article class="panel intentions-panel"><h2>Plan a day</h2><label for="intentionDate">Choose a date</label><input id="intentionDate" type="date" value="${today}"><div id="intentionsList"></div>
         <div class="quick-capture"><input id="intentionInput" type="text" placeholder="Add an intention" maxlength="120" /><button id="addIntentionBtn" class="secondary-button">Add</button></div>
+        <section class="incomplete-intentions" aria-labelledby="incompleteIntentionsTitle"><h3 id="incompleteIntentionsTitle">Incomplete intentions</h3><div id="incompleteIntentionsList" class="incomplete-intention-list"></div></section>
       </article>
     </section>
     <section class="dashboard-grid">
@@ -498,27 +499,40 @@ function renderHome() {
 }
 function renderIntentions(date=$("intentionDate")?.value||localDateKey()) {
   const list=$("intentionsList"); if(!list)return;
+  const incompleteList=$("incompleteIntentionsList");
   const dailyIntentions=state.intentions.filter(item=>(item.date||localDateKey())===date);
+  const incompleteIntentions=state.intentions.filter(item=>!item.completed);
   const openToday=state.intentions.filter(item=>(item.date||localDateKey())===localDateKey()&&!item.completed).length;
   const summary=$("openIntentionsSummary");
   if(summary)summary.textContent=`${openToday} open intention${openToday===1?"":"s"} today`;
-  list.innerHTML = dailyIntentions.length ? dailyIntentions.map(item=>`
-    <div class="intention ${item.completed?"complete":""}"><input type="checkbox" data-intention-check="${item.id}" ${item.completed?"checked":""}><label>${escapeHtml(item.text)}</label><button data-intention-delete="${item.id}" aria-label="Remove intention">×</button></div>`).join("") : `<p class="field-note">No intentions yet.</p>`;
-  list.querySelectorAll("[data-intention-check]").forEach(box=>box.addEventListener("change",async()=>{
-    const item=state.intentions.find(i=>i.id===box.dataset.intentionCheck);
-    if(!item)return;
-    const previous=item.completed;
-    item.completed=box.checked;
-    try{await saveDocument("intentions",item.id,item);renderIntentions();}
-    catch(error){item.completed=previous;box.checked=previous;}
-  }));
-  list.querySelectorAll("[data-intention-delete]").forEach(button=>button.addEventListener("click",async()=>{
-    try{
-      await deleteDocument("intentions",button.dataset.intentionDelete);
-      state.intentions=state.intentions.filter(item=>item.id!==button.dataset.intentionDelete);
-      renderIntentions();
-    }catch(error){toast("Could not remove the intention: "+error.message);}
-  }));
+  const renderList=(target,items,emptyMessage,showDate=false)=>{
+    target.innerHTML=items.length?items.map(item=>{
+      const checkboxId=`${target.id}-${item.id}`;
+      const intentionDate=item.date||localDateKey();
+      const dueDate=new Date(`${intentionDate}T12:00:00`);
+      const dateLabel=Number.isNaN(dueDate.getTime())
+        ?intentionDate
+        :new Intl.DateTimeFormat("en",{weekday:"short",month:"short",day:"numeric"}).format(dueDate);
+      return `<div class="intention ${item.completed?"complete":""}"><input id="${escapeHtml(checkboxId)}" type="checkbox" data-intention-check="${escapeHtml(item.id)}" ${item.completed?"checked":""}><label for="${escapeHtml(checkboxId)}">${escapeHtml(item.text)}${showDate?`<small class="intention-date">${escapeHtml(dateLabel)}</small>`:""}</label><button type="button" data-intention-delete="${escapeHtml(item.id)}" aria-label="Remove ${escapeHtml(item.text)}">×</button></div>`;
+    }).join(""):`<p class="field-note">${emptyMessage}</p>`;
+    target.querySelectorAll("[data-intention-check]").forEach(box=>box.addEventListener("change",async()=>{
+      const item=state.intentions.find(intention=>intention.id===box.dataset.intentionCheck);
+      if(!item)return;
+      const previous=item.completed;
+      item.completed=box.checked;
+      try{await saveDocument("intentions",item.id,item);renderIntentions();}
+      catch(error){item.completed=previous;box.checked=previous;}
+    }));
+    target.querySelectorAll("[data-intention-delete]").forEach(button=>button.addEventListener("click",async()=>{
+      try{
+        await deleteDocument("intentions",button.dataset.intentionDelete);
+        state.intentions=state.intentions.filter(item=>item.id!==button.dataset.intentionDelete);
+        renderIntentions();
+      }catch(error){toast("Could not remove the intention: "+error.message);}
+    }));
+  };
+  renderList(list,dailyIntentions,"No intentions yet.");
+  if(incompleteList)renderList(incompleteList,incompleteIntentions,"You're all caught up.",true);
 }
 function bindHomeActions(affirmation,category) {
   $("addIntentionBtn")?.addEventListener("click",async()=>{
