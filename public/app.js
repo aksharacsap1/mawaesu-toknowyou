@@ -9,9 +9,6 @@ import {
   serverTimestamp, query, where, writeBatch, orderBy, limit, startAfter,
   collectionGroup, runTransaction, getCountFromServer
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
-import {
-  getStorage, ref as storageRef, deleteObject
-} from "https://www.gstatic.com/firebasejs/12.7.0/firebase-storage.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyA6pnGyG_S5WLz5JNW4hDcgAVto6YtdRWo",
@@ -24,7 +21,6 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 await setPersistence(auth, browserLocalPersistence);
 const db = getFirestore(app);
-const storage = getStorage(app);
 
 const $ = (id) => document.getElementById(id);
 const systemThemePreference=matchMedia("(prefers-color-scheme:dark)");
@@ -437,12 +433,13 @@ function pageHeading(eyebrow,title,description) {
 }
 
 function renderHome() {
+  const today=localDateKey();
   const date = new Intl.DateTimeFormat("en",{weekday:"long",month:"long",day:"numeric"}).format(new Date());
   const [affirmation,category] = affirmations[dailyIndex(affirmations)];
   const reflection = reflections[dailyIndex(reflections)];
   const discovery = discoveries[dailyIndex(discoveries)];
   const name = state.profile.displayName || currentUser?.displayName || currentUser?.email?.split("@")[0] || "Friend";
-  const openIntentions = state.intentions.filter(item=>!item.completed);
+  const openIntentions = state.intentions.filter(item=>(item.date||today)===today&&!item.completed);
   routeContent.innerHTML = `
     <div class="date-line">${escapeHtml(date)}</div>
     ${pageHeading("Daily companion",`Good ${new Date().getHours()<12?"morning":new Date().getHours()<18?"afternoon":"evening"}, ${escapeHtml(name.split(" ")[0])}.`,"")}
@@ -451,7 +448,7 @@ function renderHome() {
         <div><p class="eyebrow">${category} · Today</p><blockquote>“${escapeHtml(affirmation)}”</blockquote></div>
         <div class="card-actions"><button data-action="save-affirmation">♡ Save</button><button data-action="copy-affirmation">Copy</button><button data-action="share-affirmation">Share</button></div>
       </article>
-      <article class="panel intentions-panel"><h2>Today’s intentions</h2><div id="intentionsList"></div>
+      <article class="panel intentions-panel"><h2>Plan a day</h2><label for="intentionDate">Choose a date</label><input id="intentionDate" type="date" value="${today}"><div id="intentionsList"></div>
         <div class="quick-capture"><input id="intentionInput" type="text" placeholder="Add an intention" maxlength="120" /><button id="addIntentionBtn" class="secondary-button">Add</button></div>
       </article>
     </section>
@@ -461,7 +458,7 @@ function renderHome() {
       <article class="panel tile"><p class="eyebrow">Quick capture</p><div class="quick-capture"><textarea id="quickCaptureInput" placeholder="Save an idea before it drifts away"></textarea><button id="quickCaptureBtn" class="primary-button">Save</button></div></article>
     </section>
     <section class="dashboard-grid">
-      <article class="panel tile"><p class="eyebrow">Your week</p><h3>${openIntentions.length} open intention${openIntentions.length===1?"":"s"}</h3><p>${state.entries.length} journal entries · ${state.goals.filter(g=>g.completed).length} goals completed</p></article>
+      <article class="panel tile"><p class="eyebrow">Your week</p><h3 id="openIntentionsSummary">${openIntentions.length} open intention${openIntentions.length===1?"":"s"} today</h3><p>${state.entries.filter(entry=>!["mood-checkin","habit-checkin"].includes(entry.kind)).length} journal entries · ${state.goals.filter(g=>g.completed).length} goals completed</p></article>
       <article class="panel tile"><p class="eyebrow">Recently saved</p><h3>${state.archive.length?escapeHtml(state.archive[0].title||"Saved item"): "A fresh archive"}</h3><button class="tile-link" data-route-action="archive">Open My Archive →</button></article>
       <article class="panel tile"><p class="eyebrow">Continue</p><h3>${state.drafts.length?"Return to a draft":"Start creating"}</h3><button class="tile-link" data-route-action="create">Open Create →</button></article>
     </section>
@@ -491,6 +488,7 @@ function renderHome() {
       <button id="loadMoreCommunityNotesBtn" class="secondary-button" type="button" hidden>Load older notes</button>
     </section>`;
   renderIntentions();
+  $("intentionDate").addEventListener("change",()=>renderIntentions());
   bindHomeActions(affirmation,category);
   bindCommunityNoteComposer();
   communityNotes = [];
@@ -498,9 +496,13 @@ function renderHome() {
   communityNotesHaveMore = true;
   loadCommunityNotes(true);
 }
-function renderIntentions() {
+function renderIntentions(date=$("intentionDate")?.value||localDateKey()) {
   const list=$("intentionsList"); if(!list)return;
-  list.innerHTML = state.intentions.length ? state.intentions.map(item=>`
+  const dailyIntentions=state.intentions.filter(item=>(item.date||localDateKey())===date);
+  const openToday=state.intentions.filter(item=>(item.date||localDateKey())===localDateKey()&&!item.completed).length;
+  const summary=$("openIntentionsSummary");
+  if(summary)summary.textContent=`${openToday} open intention${openToday===1?"":"s"} today`;
+  list.innerHTML = dailyIntentions.length ? dailyIntentions.map(item=>`
     <div class="intention ${item.completed?"complete":""}"><input type="checkbox" data-intention-check="${item.id}" ${item.completed?"checked":""}><label>${escapeHtml(item.text)}</label><button data-intention-delete="${item.id}" aria-label="Remove intention">×</button></div>`).join("") : `<p class="field-note">No intentions yet.</p>`;
   list.querySelectorAll("[data-intention-check]").forEach(box=>box.addEventListener("change",async()=>{
     const item=state.intentions.find(i=>i.id===box.dataset.intentionCheck);
@@ -522,7 +524,7 @@ function bindHomeActions(affirmation,category) {
   $("addIntentionBtn")?.addEventListener("click",async()=>{
     const input=$("intentionInput");
     if(!input.value.trim())return;
-    const item={id:crypto.randomUUID(),text:input.value.trim(),completed:false,date:localDateKey()};
+    const item={id:crypto.randomUUID(),text:input.value.trim(),completed:false,date:$("intentionDate").value||localDateKey()};
     try{await saveDocument("intentions",item.id,item);state.intentions.push(item);input.value="";renderIntentions();}
     catch(error){console.error("Could not save the intention.",error);}
   });
@@ -1613,6 +1615,14 @@ function renderColorAnalysisPage() {
         <div class="analysis-section-heading"><div><p class="eyebrow">The accents</p><h2 id="supportPaletteHeading">Supporting colours</h2><p>Use these as small accents, contrasts, or alternatives to suit your own taste.</p></div></div>
         ${renderAnalysisSwatches(palette.support,"Supporting")}
       </section>
+      <section class="color-palette-section panel color-contrast-tool" aria-labelledby="colorContrastHeading">
+        <p class="eyebrow">A practical colour tool</p><h2 id="colorContrastHeading">Try a text and background pairing</h2>
+        <p>Contrast is calculated in your browser. This check is a useful starting point, not a complete accessibility review.</p>
+        <div class="color-pair-controls"><label for="pairForeground">Text colour<input id="pairForeground" type="color" value="${escapeHtml(palette.core[0])}"></label><label for="pairBackground">Background colour<input id="pairBackground" type="color" value="${escapeHtml(palette.core[4])}"></label></div>
+        <div id="colorPairPreview" class="color-pair-preview">A sample of your text pairing</div>
+        <p id="colorPairResult" class="field-note" role="status" aria-live="polite"></p>
+        <div class="color-pair-actions"><button id="copyColorPair" class="secondary-button" type="button">Copy colours</button><button id="saveColorPair" class="text-button" type="button">Save pairing to My Archive</button></div>
+      </section>
       <article id="analysisColorDetail" class="color-detail-panel panel" aria-live="polite">
         <div class="color-detail-placeholder"><span class="color-detail-mark" aria-hidden="true">✦</span><div><h2>Choose a colour</h2><p>Select any swatch above to see its HEX value, colour family, and a short design note.</p></div></div>
       </article>
@@ -1632,6 +1642,32 @@ function renderColorAnalysisPage() {
     try{await navigator.clipboard.writeText(palette.core.join(", "));toast("Core palette copied");}
     catch(error){toast("Could not copy the palette: "+error.message);}
   });
+  const updateColorPair=()=>{
+    const foreground=$("pairForeground").value;
+    const background=$("pairBackground").value;
+    const ratio=colorContrastRatio(foreground,background);
+    $("colorPairPreview").style.color=foreground;
+    $("colorPairPreview").style.backgroundColor=background;
+    $("colorPairResult").textContent=ratio===null
+      ?"Choose two valid six-digit colours."
+      :`${ratio.toFixed(2)}:1 contrast · ${ratio>=4.5?"Meets":"Does not meet"} the 4.5:1 normal-text guideline · ${ratio>=3?"Meets":"Does not meet"} the 3:1 large-text guideline`;
+  };
+  $("pairForeground").addEventListener("input",updateColorPair);
+  $("pairBackground").addEventListener("input",updateColorPair);
+  $("copyColorPair").addEventListener("click",async()=>{
+    try{await navigator.clipboard.writeText(`${$("pairForeground").value.toUpperCase()} on ${$("pairBackground").value.toUpperCase()}`);toast("Colour pairing copied");}
+    catch(error){toast("Could not copy the colour pairing: "+error.message);}
+  });
+  $("saveColorPair").addEventListener("click",async()=>{
+    const foreground=$("pairForeground").value.toUpperCase();
+    const background=$("pairBackground").value.toUpperCase();
+    const ratio=colorContrastRatio(foreground,background);
+    if(ratio===null){toast("Choose two valid colours before saving.");return;}
+    const item={id:`color-pair-${crypto.randomUUID()}`,title:"Custom colour pairing",kind:"color-pair",foreground,background,contrastRatio:Number(ratio.toFixed(2)),body:`Text ${foreground} on background ${background} · ${ratio.toFixed(2)}:1 contrast`,savedAt:Date.now()};
+    try{await saveDocument("archive",item.id,item);upsertArchiveItem(item);toast("Colour pairing saved to My Archive");}
+    catch(error){toast("Could not save this colour pairing: "+error.message);}
+  });
+  updateColorPair();
 }
 
 function renderRoomAnalysisPage() {
@@ -1789,6 +1825,18 @@ function describeAnalysisColor(hex) {
   };
   const name=`${tone[0].toUpperCase()+tone.slice(1)} ${intensity} ${family}`;
   return {family,name,note:notes[family]};
+}
+
+function colorContrastRatio(foreground,background) {
+  const luminance=hex=>{
+    if(!/^#[a-f\d]{6}$/i.test(hex))return null;
+    const channels=[1,3,5].map(index=>parseInt(hex.slice(index,index+2),16)/255);
+    const linear=channels.map(channel=>channel<=.04045?channel/12.92:((channel+.055)/1.055)**2.4);
+    return .2126*linear[0]+.7152*linear[1]+.0722*linear[2];
+  };
+  const first=luminance(foreground),second=luminance(background);
+  if(first===null||second===null)return null;
+  return (Math.max(first,second)+.05)/(Math.min(first,second)+.05);
 }
 
 function renderAnalysisSwatches(colors,group) {
@@ -2231,7 +2279,14 @@ async function exportUserData() {
     const authoredNotes = [...new Map([...postsByAuthor.docs,...postsByLegacyAuthor.docs].map(item=>[item.id,item])).values()];
     const authoredComments = [...new Map([...commentsByAuthor.docs,...commentsByLegacyAuthor.docs].map(item=>[item.ref.path,item])).values()];
     const downloadable={
-      profile:state.profile,entries:state.entries,intentions:state.intentions,captures:state.captured,
+      profile:state.profile,
+      entries:state.entries.filter(entry=>!["mood-checkin","habit-checkin"].includes(entry.kind)),
+      wellbeing:{
+        habits:Array.isArray(state.profile.habits)?state.profile.habits:[],
+        moodCheckins:state.entries.filter(entry=>entry.kind==="mood-checkin"),
+        habitCheckins:state.entries.filter(entry=>entry.kind==="habit-checkin")
+      },
+      intentions:state.intentions,captures:state.captured,
       goals:state.goals,drafts:state.drafts,books:state.books,rooms:state.rooms,archive:state.archive,
       accountRequests:accountRequests.docs.map(item=>({id:item.id,...item.data()})),
       social:{
@@ -2352,10 +2407,6 @@ async function deleteAccount() {
     ]);
     await Promise.all([...connectionRequests.docs,...connections.docs,...affirmationShares.docs].map(item=>deleteDoc(item.ref)));
     await deleteDoc(doc(db,"publicAffirmations",currentUser.uid));
-    if(state.profile.avatarPath){
-      try{await deleteObject(storageRef(storage,state.profile.avatarPath));}
-      catch(error){if(error.code!=="storage/object-not-found")throw error;}
-    }
     const accountBatch=writeBatch(db);
     accountBatch.delete(doc(db,"publicProfiles",currentUser.uid));
     if(state.profile.publicHandle)accountBatch.delete(doc(db,"usernames",state.profile.publicHandle));
@@ -2411,6 +2462,10 @@ function renderLearn() {
   const categories=["Psychology and Human Behaviour","Philosophy and Critical Thinking","History and Civilizations","Literature and Language","Science and the Natural World","Mathematics, Logic and Economics","Architecture, Design and Environmental Psychology","Sociology, Anthropology and Society","Law, Justice and Human Rights","Politics, Government and International Relations","Art, Aesthetics and Visual Culture","Music, Sound and Performing Arts","Medicine, Health and Human Well-being","Technology, Computing and Artificial Intelligence","Geography, Earth and Environment","Education, Learning and Intellectual Development","Business, Entrepreneurship and Finance","Communication, Media and Journalism","Culture, Religion, Mythology and Civilization","Mathematics, Statistics and Applied Logic","Astronomy, Space and Cosmology","Relationships, Family and Everyday Life","Practical Life Skills and Personal Development","Philosophy of Life, Creativity and Future Thinking"];
   routeContent.innerHTML=`${pageHeading("Explore the world","Learn","An expanding knowledge universe. Each published module is a starting point for inquiry, not a substitute for expert or academic guidance.")}
     <section class="learn-intro"><div><p class="eyebrow">Knowledge Universe</p><h2>Follow a question<br>wherever it leads.</h2><p>Search a subject, explore a lesson, and keep the topics you want to return to.</p><p>The first 20 Psychology and Human Behaviour lessons are now written with references. The 1,000-topic curriculum is being published category by category; a listed topic is not presented as a completed lesson.</p></div><div class="orbit-art" aria-hidden="true"><i></i><i></i><i></i><b>LEARN</b></div></section>
+    <details class="panel reading-shelf"><summary>My reading shelf <span>${state.books.length} saved</span></summary><p>Keep a private list of books and your own reading notes. No catalogue or paid lookup service is used.</p>
+      <form id="readingBookForm" class="reading-book-form"><label for="readingBookTitle">Book title</label><input id="readingBookTitle" maxlength="160" required placeholder="Add a book you want to explore"><label for="readingBookAuthor">Author <span class="field-note">(optional)</span></label><input id="readingBookAuthor" maxlength="120"><p id="readingBookError" class="form-error" role="alert"></p><button class="secondary-button" type="submit">Add to my shelf</button></form>
+      <div id="readingShelfList" class="reading-shelf-list"></div>
+    </details>
     <div class="toolbar"><input id="learnSearch" type="search" placeholder="Search topics" aria-label="Search learning topics" /><select id="learnFilter" aria-label="Filter by subject"><option value="">All subjects</option>${categories.map(category=>`<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join("")}</select><select id="learnLevel" aria-label="Filter by difficulty"><option value="">All levels</option><option>Beginner</option><option>Intermediate</option></select></div>
     <p id="learnCount" class="learn-count"></p><section id="learnList" class="feature-grid"></section>`;
   const articles=[
@@ -2442,6 +2497,49 @@ function renderLearn() {
     {category:categories[6],title:"Biophilic Design",level:"Beginner",minutes:7,intro:"Biophilic design explores ways to connect built environments with nature. Approaches can include daylight, views, natural materials, and plant life when suitable and accessible.",lesson:"Design strategies should respond to climate, maintenance, allergies, accessibility, cost, and the people who use a place. Research on environmental preferences does not guarantee a particular health outcome for every person or project.",concepts:["Nature connection","Daylight","Access","Context-sensitive design"],example:"A renter might add a low-maintenance plant or use a view to an outdoor area, while someone with plant allergies might choose natural imagery or simply prioritize fresh air and daylight.",source:"U.S. General Services Administration: Biophilic design",url:"https://www.gsa.gov/real-estate/design-and-construction/landscape-architecture/biophilic-design",related:["Environmental Psychology","Lighting and Human Well-being","Sustainable Architecture"]},
     {category:categories[14],title:"The Science of Climate Change",level:"Beginner",minutes:8,intro:"Earth's climate changes naturally, and human activities—especially greenhouse-gas emissions—are the dominant cause of the warming observed since the mid-20th century.",lesson:"Climate science combines observations, physical theory, and models. Scientists distinguish weather from climate and communicate uncertainty as a range, not as evidence that nothing is known. Impacts differ by region and interact with infrastructure, ecosystems, and social conditions.",concepts:["Greenhouse effect","Climate and weather","Emissions","Climate impacts"],example:"A local heat-risk plan can combine temperature records, shade access, public health information, and community knowledge rather than relying on one global average.",source:"NASA: Climate change evidence",url:"https://climate.nasa.gov/evidence/",related:["Renewable Energy","Environmental Studies","Sustainable Cities"]}
   ];
+  function renderReadingShelf(){
+    const books=[...state.books].sort((a,b)=>(b.updatedAt||b.createdAt||0)-(a.updatedAt||a.createdAt||0));
+    $("readingShelfList").innerHTML=books.length
+      ?books.map(book=>`<article class="reading-book-card" data-book-card="${escapeHtml(book.id)}"><div><h3>${escapeHtml(book.title||"Untitled book")}</h3><p>${escapeHtml(book.author||"Author not recorded")}</p></div><label>Reading status<select data-book-status><option ${book.status==="Want to read"?"selected":""}>Want to read</option><option ${book.status==="Reading"?"selected":""}>Reading</option><option ${book.status==="Paused"?"selected":""}>Paused</option><option ${book.status==="Finished"?"selected":""}>Finished</option></select></label><label>Your notes <span class="field-note">(private)</span><textarea data-book-notes maxlength="1000" placeholder="A thought, question, or passage to revisit">${escapeHtml(book.notes||"")}</textarea></label><div class="reading-book-actions"><button type="button" class="secondary-button" data-save-book>Save changes</button><button type="button" class="text-button" data-remove-book>Remove</button></div></article>`).join("")
+      :`<p class="field-note">Your reading shelf is empty. Add a book whenever you are ready.</p>`;
+    document.querySelectorAll("[data-save-book]").forEach(button=>button.addEventListener("click",async()=>{
+      const card=button.closest("[data-book-card]");
+      const book=state.books.find(item=>item.id===card?.dataset.bookCard);
+      if(!book||!card)return;
+      const updated={...book,status:card.querySelector("[data-book-status]").value,notes:card.querySelector("[data-book-notes]").value.trim(),updatedAt:Date.now()};
+      try{
+        await saveDocument("books",book.id,updated);
+        const index=state.books.findIndex(item=>item.id===book.id);
+        state.books[index]=updated;
+        toast("Reading notes saved privately");
+        renderReadingShelf();
+      }catch(error){toast("Could not save reading notes: "+error.message);}
+    }));
+    document.querySelectorAll("[data-remove-book]").forEach(button=>button.addEventListener("click",async()=>{
+      const card=button.closest("[data-book-card]");
+      const book=state.books.find(item=>item.id===card?.dataset.bookCard);
+      if(!book||!confirm(`Remove “${book.title}” from your reading shelf?`))return;
+      try{
+        await deleteDocument("books",book.id);
+        state.books=state.books.filter(item=>item.id!==book.id);
+        renderReadingShelf();
+      }catch(error){toast("Could not remove this book: "+error.message);}
+    }));
+  }
+  $("readingBookForm").addEventListener("submit",async event=>{
+    event.preventDefault();
+    const title=$("readingBookTitle").value.trim();
+    if(!title){$("readingBookError").textContent="Enter a book title.";return;}
+    const now=Date.now();
+    const book={id:crypto.randomUUID(),title,author:$("readingBookAuthor").value.trim(),status:"Want to read",notes:"",createdAt:now,updatedAt:now};
+    try{
+      await saveDocument("books",book.id,book);
+      state.books.unshift(book);
+      $("readingBookForm").reset();
+      $("readingBookError").textContent="";
+      renderReadingShelf();
+    }catch(error){$("readingBookError").textContent="Could not add this book: "+error.message;}
+  });
   function renderArticles(){
     const q=$("learnSearch").value.toLowerCase(),filter=$("learnFilter").value,level=$("learnLevel").value;
     const matching=articles.filter(a=>(!filter||a.category===filter)&&(!level||a.level===level)&&(!q||`${a.category} ${a.title} ${a.intro}`.toLowerCase().includes(q)));
@@ -2468,7 +2566,7 @@ function renderLearn() {
     });
     document.querySelectorAll("[data-related]").forEach(button=>button.addEventListener("click",()=>{const related=articles.find(item=>item.title===button.dataset.related);if(related)renderLesson(related);else toast("That module is not published yet");}));
   }
-  $("learnSearch").addEventListener("input",renderArticles);$("learnFilter").addEventListener("change",renderArticles);$("learnLevel").addEventListener("change",renderArticles);renderArticles();
+  $("learnSearch").addEventListener("input",renderArticles);$("learnFilter").addEventListener("change",renderArticles);$("learnLevel").addEventListener("change",renderArticles);renderReadingShelf();renderArticles();
 }
 
 function renderJournal() {
@@ -2479,7 +2577,7 @@ function renderJournal() {
   $("journalSearch").addEventListener("input",renderEntries);$("journalCategory").addEventListener("change",renderEntries);renderEntries();
   function renderEntries(){
     const q=$("journalSearch").value.toLowerCase(),category=$("journalCategory").value;
-    const filtered=state.entries.filter(e=>(!category||e.category===category)&&(!q||`${e.title} ${e.body}`.toLowerCase().includes(q))).sort((a,b)=>(b.updated||0)-(a.updated||0));
+    const filtered=state.entries.filter(e=>!["mood-checkin","habit-checkin"].includes(e.kind)&&(!category||e.category===category)&&(!q||`${e.title} ${e.body}`.toLowerCase().includes(q))).sort((a,b)=>(b.updated||0)-(a.updated||0));
     $("journalArea").innerHTML=filtered.length?`<div class="entry-list">${filtered.map(e=>`<article class="entry-card" data-entry="${e.id}"><h3>${escapeHtml(e.title||"Untitled")}</h3><p>${escapeHtml((e.body||"").slice(0,180))}</p><small>${escapeHtml(e.category||"Reflection")}</small></article>`).join("")}</div>`:`<article class="panel"><h2>A quiet page</h2><p>Create a journal entry when you are ready.</p></article>`;
     document.querySelectorAll("[data-entry]").forEach(card=>card.addEventListener("click",()=>openEntryEditor(state.entries.find(e=>e.id===card.dataset.entry))));
   }
@@ -2557,7 +2655,205 @@ function renderSpaces() {
 }
 
 function renderGrowth() {
-  routeContent.innerHTML=`${pageHeading("Personal development","My Growth","Goals and reflection are optional. Missed intentions do not need to become a measure of worth.")}<div class="toolbar"><input id="goalTitle" placeholder="A goal to work toward"><button id="addGoalBtn" class="primary-button">Add goal</button></div><section id="goalList" class="entry-list"></section><section class="panel" style="margin-top:18px"><h2>Weekly reflection</h2><p>What did you learn? What did you try? What would feel useful next week?</p><textarea id="weeklyReflection" placeholder="A short, private summary">${escapeHtml(state.profile.weeklyReflection||"")}</textarea><button id="saveWeeklyBtn" class="primary-button" style="margin-top:8px">Save reflection</button></section>`;
+  const today=localDateKey();
+  const planDays=Array.from({length:7},(_,offset)=>{
+    const date=new Date();
+    date.setDate(date.getDate()+offset);
+    return localDateKey(date);
+  });
+  const planDayLabel=(date,index)=>{
+    const dateValue=new Date(`${date}T12:00:00`);
+    const formatted=new Intl.DateTimeFormat("en",{weekday:"long",month:"short",day:"numeric"}).format(dateValue);
+    return `${index===0?"Today":index===1?"Tomorrow":formatted} · ${formatted}`;
+  };
+  const moodOptions=[
+    ["calm","Calm"],["curious","Curious"],["hopeful","Hopeful"],["content","Content"],
+    ["tired","Tired"],["tense","Tense"],["sad","Sad"],["mixed","Mixed"],["unsure","Not sure"]
+  ];
+  const contextOptions=[
+    ["rest","Rest"],["relationships","Relationships"],["work-learning","Work or learning"],
+    ["health","Health"],["environment","Home or surroundings"],["creative","Creative time"],["other","Something else"]
+  ];
+  const contextLabels=Object.fromEntries(contextOptions);
+  const todayMood=state.entries.find(entry=>entry.kind==="mood-checkin"&&entry.id===`mood-${today}`);
+  const habits=Array.isArray(state.profile.habits)
+    ?state.profile.habits.filter(habit=>habit&&typeof habit.id==="string"&&typeof habit.title==="string")
+    :[];
+  routeContent.innerHTML=`${pageHeading("Personal development","My Growth","Goals and reflection are optional. Missed intentions do not need to become a measure of worth.")}
+    <div class="wellbeing-grid">
+      <section class="panel wellbeing-panel">
+        <p class="eyebrow">A private pause</p><h2>How are you feeling today?</h2>
+        <p>This is a reflection, not a diagnosis. Choose only what feels useful; your check-ins are private.</p>
+        <form id="moodCheckinForm">
+          <fieldset class="mood-options"><legend>Choose a word to save a check-in</legend><div class="mood-choice-grid">
+            ${moodOptions.map(([value,label])=>`<label class="mood-choice"><input type="radio" name="dailyMood" value="${value}" required ${todayMood?.mood===value?"checked":""}><span>${label}</span></label>`).join("")}
+          </div></fieldset>
+          <fieldset class="mood-context"><legend>Anything you want to notice? <span class="field-note">(optional)</span></legend>
+            ${contextOptions.map(([value,label])=>`<label><input type="checkbox" value="${value}" data-mood-context ${todayMood?.factors?.includes(value)?"checked":""}>${label}</label>`).join("")}
+          </fieldset>
+          <label for="moodNote">A few private words <span class="field-note">(optional)</span></label>
+          <textarea id="moodNote" maxlength="500" placeholder="What would you like to remember about today?">${escapeHtml(todayMood?.note||"")}</textarea>
+          <p id="moodCheckinError" class="form-error" role="alert"></p>
+          <button class="primary-button" type="submit">${todayMood?"Update today's check-in":"Save today's check-in"}</button>
+        </form>
+      </section>
+      <section class="panel wellbeing-panel">
+        <p class="eyebrow">Gentle practice</p><h2>Habits, without streaks</h2>
+        <p>Choose small practices that matter to you. Log a moment when you do one—there are no targets, reminders, or missed-day penalties.</p>
+        <form id="habitForm" class="habit-form">
+          <label for="habitTitle">A practice you want to make room for</label>
+          <input id="habitTitle" maxlength="120" required placeholder="For example, read a few pages">
+          <label for="habitReason">Why it matters to you <span class="field-note">(optional)</span></label>
+          <input id="habitReason" maxlength="180" placeholder="Your reason, in your own words">
+          <p id="habitError" class="form-error" role="alert"></p>
+          <button class="secondary-button" type="submit">Add a practice</button>
+        </form>
+        <div id="habitList" class="habit-list"></div>
+      </section>
+    </div>
+    <section class="panel weekly-plan-panel"><p class="eyebrow">A flexible week</p><h2>Plan the next seven days</h2><p>Make room for what matters, then change the plan whenever life changes.</p>
+      <form id="weeklyPlanForm" class="weekly-plan-form"><label for="weeklyPlanText">One small intention</label><input id="weeklyPlanText" maxlength="120" required placeholder="Something you would like to make time for"><label for="weeklyPlanDate">Choose a day</label><select id="weeklyPlanDate">${planDays.map((date,index)=>`<option value="${date}">${escapeHtml(planDayLabel(date,index))}</option>`).join("")}</select><button class="secondary-button" type="submit">Add to the week</button></form>
+      <div id="weeklyPlanList" class="weekly-plan-list"></div>
+    </section>
+    <section class="panel wellbeing-history-panel"><p class="eyebrow">Looking back gently</p><h2>Recent check-ins</h2><div id="moodHistory" class="wellbeing-history"></div></section>
+    <section class="panel wellbeing-goals-panel"><h2>Goals</h2><div class="toolbar"><input id="goalTitle" placeholder="A goal to work toward"><button id="addGoalBtn" class="primary-button">Add goal</button></div><section id="goalList" class="entry-list"></section></section>
+    <section class="panel weekly-reflection-panel"><h2>Weekly reflection</h2><p>What did you learn? What did you try? What would feel useful next week?</p><textarea id="weeklyReflection" placeholder="A short, private summary">${escapeHtml(state.profile.weeklyReflection||"")}</textarea><button id="saveWeeklyBtn" class="primary-button">Save reflection</button></section>`;
+
+  const moodHistory=state.entries
+    .filter(entry=>entry.kind==="mood-checkin")
+    .sort((a,b)=>String(b.date||b.id).localeCompare(String(a.date||a.id)))
+    .slice(0,14);
+  $("moodHistory").innerHTML=moodHistory.length
+    ?moodHistory.map(entry=>{
+      const moodLabel=moodOptions.find(([value])=>value===entry.mood)?.[1]||"Check-in";
+      const factors=Array.isArray(entry.factors)?entry.factors.filter(value=>contextLabels[value]).map(value=>contextLabels[value]):[];
+      const date=new Date(`${entry.date||entry.id.replace(/^mood-/,"")}T12:00:00`);
+      const dateLabel=Number.isNaN(date.getTime())?escapeHtml(entry.date||""):new Intl.DateTimeFormat("en",{weekday:"short",month:"short",day:"numeric"}).format(date);
+      return `<article class="wellbeing-history-item"><div><strong>${escapeHtml(moodLabel)}</strong><time datetime="${escapeHtml(entry.date||"")}">${dateLabel}</time></div>${factors.length?`<p>${factors.map(escapeHtml).join(" · ")}</p>`:""}${entry.note?`<p>${escapeHtml(entry.note)}</p>`:""}<button type="button" class="text-button" data-delete-mood="${escapeHtml(entry.id)}">Remove check-in</button></article>`;
+    }).join("")
+    :`<p class="field-note">Your check-ins will appear here. There is no score or streak to maintain.</p>`;
+  $("habitList").innerHTML=habits.length
+    ?habits.map(habit=>{
+      const todayLog=state.entries.some(entry=>entry.kind==="habit-checkin"&&entry.habitId===habit.id&&entry.date===today);
+      const moments=state.entries.filter(entry=>entry.kind==="habit-checkin"&&entry.habitId===habit.id).length;
+      return `<article class="habit-card"><div><h3>${escapeHtml(habit.title)}</h3>${habit.reason?`<p>${escapeHtml(habit.reason)}</p>`:""}<small>${moments} moment${moments===1?"":"s"} recorded · no streaks tracked</small></div><div class="habit-actions"><button type="button" class="secondary-button" data-log-habit="${escapeHtml(habit.id)}" aria-pressed="${todayLog}">${todayLog?"Undo today's log":"Log a moment today"}</button><button type="button" class="text-button" data-remove-habit="${escapeHtml(habit.id)}">Remove</button></div></article>`;
+    }).join("")
+    :`<p class="field-note">Your practices belong to you. Add one only if it would be helpful.</p>`;
+  function renderWeeklyPlan(){
+    $("weeklyPlanList").innerHTML=planDays.map((date,index)=>{
+      const daily=state.intentions.filter(item=>(item.date||today)===date);
+      return `<section class="weekly-plan-day"><h3>${escapeHtml(planDayLabel(date,index))}</h3>${daily.length
+        ?daily.map(item=>`<div class="weekly-plan-item ${item.completed?"complete":""}"><input type="checkbox" id="plan-${escapeHtml(item.id)}" data-plan-check="${escapeHtml(item.id)}" ${item.completed?"checked":""}><label for="plan-${escapeHtml(item.id)}">${escapeHtml(item.text)}</label><button type="button" class="text-button" data-plan-delete="${escapeHtml(item.id)}" aria-label="Remove ${escapeHtml(item.text)}">Remove</button></div>`).join("")
+        :`<p class="field-note">Open space</p>`}</section>`;
+    }).join("");
+    document.querySelectorAll("[data-plan-check]").forEach(box=>box.addEventListener("change",async()=>{
+      const item=state.intentions.find(value=>value.id===box.dataset.planCheck);
+      if(!item)return;
+      const previous=item.completed;
+      item.completed=box.checked;
+      try{await saveDocument("intentions",item.id,item);renderWeeklyPlan();}
+      catch(error){item.completed=previous;box.checked=previous;toast("Could not update this intention: "+error.message);}
+    }));
+    document.querySelectorAll("[data-plan-delete]").forEach(button=>button.addEventListener("click",async()=>{
+      try{
+        await deleteDocument("intentions",button.dataset.planDelete);
+        state.intentions=state.intentions.filter(item=>item.id!==button.dataset.planDelete);
+        renderWeeklyPlan();
+      }catch(error){toast("Could not remove this intention: "+error.message);}
+    }));
+  }
+  $("weeklyPlanForm").addEventListener("submit",async event=>{
+    event.preventDefault();
+    const text=$("weeklyPlanText").value.trim();
+    const date=$("weeklyPlanDate").value;
+    if(!text||!planDays.includes(date))return;
+    const item={id:crypto.randomUUID(),text,completed:false,date};
+    try{
+      await saveDocument("intentions",item.id,item);
+      state.intentions.push(item);
+      $("weeklyPlanText").value="";
+      renderWeeklyPlan();
+    }catch(error){toast("Could not add this intention: "+error.message);}
+  });
+  renderWeeklyPlan();
+  $("moodCheckinForm").addEventListener("submit",async event=>{
+    event.preventDefault();
+    const selected=document.querySelector('input[name="dailyMood"]:checked');
+    const error=$("moodCheckinError");
+    error.textContent="";
+    if(!selected){error.textContent="Choose a feeling or leave this check-in for another time.";return;}
+    const previous=state.entries.find(entry=>entry.kind==="mood-checkin"&&entry.id===`mood-${today}`);
+    const entry={
+      id:`mood-${today}`,kind:"mood-checkin",date:today,mood:selected.value,
+      factors:[...document.querySelectorAll("[data-mood-context]:checked")].map(input=>input.value),
+      note:$("moodNote").value.trim(),createdAt:previous?.createdAt||Date.now(),updated:Date.now()
+    };
+    try{
+      await saveDocument("entries",entry.id,entry);
+      const index=state.entries.findIndex(item=>item.id===entry.id);
+      if(index<0)state.entries.push(entry);else state.entries[index]=entry;
+      toast("Check-in saved privately");
+      renderGrowth();
+    }catch(saveError){error.textContent="Could not save this check-in: "+saveError.message;}
+  });
+  document.querySelectorAll("[data-delete-mood]").forEach(button=>button.addEventListener("click",async()=>{
+    if(!confirm("Remove this private check-in?"))return;
+    try{
+      await deleteDocument("entries",button.dataset.deleteMood);
+      state.entries=state.entries.filter(entry=>entry.id!==button.dataset.deleteMood);
+      renderGrowth();
+    }catch(error){toast("Could not remove the check-in: "+error.message);}
+  }));
+  $("habitForm").addEventListener("submit",async event=>{
+    event.preventDefault();
+    const title=$("habitTitle").value.trim();
+    if(!title){$("habitError").textContent="Add a short name for this practice.";return;}
+    const habit={id:crypto.randomUUID(),title,reason:$("habitReason").value.trim(),createdAt:Date.now()};
+    const nextHabits=[...habits,habit];
+    try{
+      await saveDocument("profile","main",{habits:nextHabits});
+      state.profile={...state.profile,habits:nextHabits};
+      renderGrowth();
+    }catch(error){$("habitError").textContent="Could not save this practice: "+error.message;}
+  });
+  document.querySelectorAll("[data-log-habit]").forEach(button=>button.addEventListener("click",async()=>{
+    const habit=habits.find(item=>item.id===button.dataset.logHabit);
+    if(!habit)return;
+    const logId=`habit-${habit.id}-${today}`;
+    const existing=state.entries.find(entry=>entry.id===logId);
+    try{
+      if(existing){
+        await deleteDocument("entries",logId);
+        state.entries=state.entries.filter(entry=>entry.id!==logId);
+      }else{
+        const entry={id:logId,kind:"habit-checkin",habitId:habit.id,date:today,createdAt:Date.now()};
+        await saveDocument("entries",logId,entry);
+        state.entries.push(entry);
+      }
+      renderGrowth();
+    }catch(error){toast("Could not update this practice: "+error.message);}
+  }));
+  document.querySelectorAll("[data-remove-habit]").forEach(button=>button.addEventListener("click",async()=>{
+    const habit=habits.find(item=>item.id===button.dataset.removeHabit);
+    if(!habit||!confirm(`Remove “${habit.title}” and its private logs?`))return;
+    const logs=state.entries.filter(entry=>entry.kind==="habit-checkin"&&entry.habitId===habit.id);
+    try{
+      const nextHabits=habits.filter(item=>item.id!==habit.id);
+      await saveDocument("profile","main",{habits:nextHabits});
+      state.profile={...state.profile,habits:nextHabits};
+      renderGrowth();
+      try{
+        await deleteRefsInBatches(logs.map(entry=>pathFor("entries",entry.id)));
+        state.entries=state.entries.filter(entry=>entry.kind!=="habit-checkin"||entry.habitId!==habit.id);
+        toast("Practice and its private logs removed");
+      }catch(error){
+        console.error("The practice was removed, but some of its private logs could not be deleted.",error);
+        toast("Practice removed; could not delete every private log: "+error.message);
+      }
+      renderGrowth();
+    }catch(error){toast("Could not remove this practice: "+error.message);}
+  }));
+
   const goalInput=$("goalTitle");
   $("addGoalBtn").addEventListener("click",async()=>{
     const title=goalInput.value.trim();

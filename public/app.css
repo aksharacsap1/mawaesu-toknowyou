@@ -886,3 +886,61 @@ html.reduce-motion,html.reduce-motion *{
 @media(prefers-reduced-motion:reduce){
   .primary-button,.secondary-button,.danger-button{transition:none}
 }
+.wellbeing-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:18px}
+.wellbeing-panel>p:not(.eyebrow),.wellbeing-history-item p{color:var(--muted);line-height:1.55}
+.mood-options,.mood-context{border:0;margin:18px 0;padding:0}
+.mood-options legend,.mood-context legend{font-weight:600;margin-bottom:10px}
+.mood-choice-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px}
+.mood-choice{display:flex;align-items:center;gap:9px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.mood-choice input,.mood-context input{width:auto;margin:0;accent-color:var(--accent)}
+.mood-choice:focus-within,.mood-context label:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.mood-context{display:flex;flex-wrap:wrap;gap:8px}
+.mood-context legend{width:100%}
+.mood-context label{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.habit-form{display:grid;gap:9px;margin:18px 0}
+.habit-list,.wellbeing-history{display:grid;gap:10px;margin-top:14px}
+.habit-card,.wellbeing-history-item{padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+.habit-card{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.habit-card h3{margin:0 0 5px}
+.habit-card p,.habit-card small{display:block;color:var(--muted);margin:4px 0}
+.habit-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.wellbeing-history-item>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.wellbeing-history-item time{color:var(--muted);font-size:.85rem}
+.wellbeing-history-item p{margin:8px 0}
+.wellbeing-goals-panel,.weekly-reflection-panel,.wellbeing-history-panel{margin-top:18px}
+@media(max-width:600px){
+  .habit-card{align-items:flex-start;flex-direction:column}
+  .habit-actions{width:100%}
+  .habit-actions button{flex:1}
+}
+.reading-shelf>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;font:1.35rem var(--serif)}
+.reading-shelf>summary span{font:500 .8rem var(--sans);color:var(--muted)}
+.reading-shelf>p{color:var(--muted);line-height:1.5}
+.reading-book-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin:16px 0}
+.reading-book-form label,.reading-book-form input,.reading-book-form button,.reading-book-form .form-error{grid-column:1/-1}
+.reading-shelf-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.reading-book-card{display:grid;align-content:start;gap:10px;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+.reading-book-card h3{margin:0 0 4px;font-family:var(--serif)}
+.reading-book-card p{margin:0;color:var(--muted)}
+.reading-book-card textarea{min-height:90px}
+.reading-book-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.weekly-plan-panel>p{color:var(--muted)}
+.weekly-plan-form{display:grid;grid-template-columns:1fr 1fr auto;align-items:end;gap:10px;margin:16px 0}
+.weekly-plan-form button{grid-column:3;grid-row:1/3}
+.weekly-plan-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px}
+.weekly-plan-day{padding:14px;border:1px solid var(--line);border-radius:8px}
+.weekly-plan-day h3{margin:0 0 10px;font-family:var(--serif)}
+.weekly-plan-day>.field-note{margin:0}
+.weekly-plan-item{display:flex;align-items:flex-start;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.weekly-plan-item input{width:auto;margin:4px 0 0;accent-color:var(--accent)}
+.weekly-plan-item label{flex:1}
+.weekly-plan-item.complete label{text-decoration:line-through;color:var(--muted)}
+.color-pair-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:16px 0}
+.color-pair-controls label{display:grid;gap:8px}
+.color-pair-controls input[type=color]{width:100%;height:48px;padding:4px}
+.color-pair-preview{padding:24px;border:1px solid var(--line);border-radius:8px;font-size:1.2rem;font-weight:600}
+.color-pair-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+@media(max-width:600px){
+  .weekly-plan-form{grid-template-columns:1fr}
+  .weekly-plan-form button{grid-column:auto;grid-row:auto}
+}
