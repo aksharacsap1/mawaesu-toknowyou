@@ -6,6 +6,8 @@
 
 ## About the Project
 
+**To know you, Be you.**
+
 Mawaysu explores the intersection of Architectural Psychology and Digital Space, including how digital layouts, interfaces, and virtual environments can influence cognition, emotion, and behaviour. The project creates a digital experience for self-discovery and personal growth.
 
 The application includes a persistent Firebase sign-in, a first-login self-discovery assessment, and separate Home, Discover, Learn, Connections, Journal, Create, Spaces, My Growth, My Archive, and Profile destinations. The Profile page includes account details, avatar and bio editing, preferences, and the saved archetype, colour palette, and room analysis. Learning modules are source-linked and designed to distinguish educational interpretation from clinical or scientific certainty. The first 20 Psychology and Human Behaviour lessons have been written and referenced. The complete 1,000-topic curriculum is being developed in sourced category batches; only finished modules are currently presented as lessons.
@@ -21,6 +23,8 @@ Charitha Sai Akshara Pokuri
 ## Usage
 
 Mawaysu is hosted at [mawaysu.web.app](https://mawaysu.web.app/), its only configured public site. The GitHub Actions workflow deploys the static site in `public/` to Firebase Hosting after a push to `main`, using the existing Firebase project and data.
+
+The interface uses the supplied Mawaysu logo and a dark-plum celestial theme by default. Profile settings can switch to light or system themes and enable larger text, higher contrast, or reduced motion.
 
 The SEO generation script uses `SITE_URL` when set and otherwise defaults to the production URL. It generates `public/robots.txt` and `public/sitemap.xml`.
 

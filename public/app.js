@@ -2,7 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebas
 import {
   getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
   sendPasswordResetEmail, onAuthStateChanged, setPersistence, browserLocalPersistence,
-  signOut, updateProfile, deleteUser
+  signOut, updateProfile, deleteUser, EmailAuthProvider, reauthenticateWithCredential
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
 import {
   getFirestore, doc, setDoc, getDoc, getDocs, collection, deleteDoc,
@@ -10,7 +10,7 @@ import {
   collectionGroup, runTransaction, getCountFromServer
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
 import {
-  getStorage, ref as storageRef
+  getStorage, ref as storageRef, deleteObject
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-storage.js";
 
 const firebaseConfig = {
@@ -27,6 +27,7 @@ const db = getFirestore(app);
 const storage = getStorage(app);
 
 const $ = (id) => document.getElementById(id);
+const systemThemePreference=matchMedia("(prefers-color-scheme:dark)");
 const incomingParams=new URLSearchParams(location.search);
 const legacyRouteAliases={
   openingPage:"assessment",assessmentPage:"assessment",quizPage:"quiz",
@@ -41,10 +42,12 @@ if(incomingRoute&&!location.hash){
 }
 const routeContent = $("routeContent");
 let currentUser = null;
+let activeStateUserId = null;
 let state = { profile:{}, entries:[], intentions:[], captured:[], goals:[], drafts:[], books:[], rooms:[], archive:[] };
 let communityNotes = [];
 let communityNotesCursor = null;
 let communityNotesHaveMore = true;
+let connectionShares = [];
 const communityNotesPageSize = 12;
 let connectionSearchTimer = null;
 let connectionSearchRevision = 0;
@@ -173,6 +176,20 @@ let quizIndex = 0;
 let quizScore = 0;
 let quizAnswers = [];
 
+function resetUserSessionState() {
+  state={profile:{},entries:[],intentions:[],captured:[],goals:[],drafts:[],books:[],rooms:[],archive:[]};
+  communityNotes=[];
+  communityNotesCursor=null;
+  communityNotesHaveMore=true;
+  connectionShares=[];
+  profileOwnNotes=[];
+  profileSavedNotes=[];
+  profileWritingTab="Saved";
+  quizIndex=0;
+  quizScore=0;
+  quizAnswers=[];
+}
+
 const affirmations = [
   ["I can learn to meet uncertainty with curiosity rather than judgment.","Courage"],
   ["My worth is not measured by how much I complete today.","Self-worth"],
@@ -211,13 +228,46 @@ function dailyIndex(list, seed = localDateKey()) {
 function escapeHtml(value = "") {
   return String(value).replace(/[&<>"']/g, (char) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;" }[char]));
 }
+function privateLocalStorageKey(key) {
+  if(!currentUser?.uid)throw new Error("Sign in to access saved assessment data.");
+  return `mawaesu:${currentUser.uid}:${key}`;
+}
+function storePrivateLocalData(key,value) {
+  try{
+    localStorage.setItem(privateLocalStorageKey(key),value);
+    return true;
+  }catch(error){
+    toast("Could not save local assessment data: "+error.message);
+    return false;
+  }
+}
+function readPrivateLocalData(key) {
+  try{return localStorage.getItem(privateLocalStorageKey(key));}
+  catch(error){toast("Could not read local assessment data: "+error.message);return null;}
+}
+function removePrivateLocalData(key) {
+  try{localStorage.removeItem(privateLocalStorageKey(key));}
+  catch(error){toast("Could not clear local assessment data: "+error.message);}
+}
+function clearPrivateLocalStorage(userId) {
+  try{
+    const prefix=`mawaesu:${userId}:`;
+    for(let index=localStorage.length-1;index>=0;index--){
+      const key=localStorage.key(index);
+      if(key?.startsWith(prefix))localStorage.removeItem(key);
+    }
+  }catch(error){
+    toast("The account will be deleted, but local assessment data could not be cleared: "+error.message);
+    console.error("Could not clear account-scoped browser data.",error);
+  }
+}
 function toast(message) {
   const el = $("toast"); el.textContent = message; el.classList.add("show");
   clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove("show"), 2800);
 }
 function pathFor(type, id) { return doc(db, "users", currentUser.uid, type, id); }
 async function saveDocument(type, id, data) {
-  if (!currentUser) return;
+  if (!currentUser) throw new Error("Sign in to save changes.");
   try {
     const target = type === "profile"
       ? doc(db, "users", currentUser.uid)
@@ -227,23 +277,28 @@ async function saveDocument(type, id, data) {
   catch (error) { toast("Could not save: " + error.message); throw error; }
 }
 async function deleteDocument(type, id) {
-  if (!currentUser) return;
+  if (!currentUser) throw new Error("Sign in to delete saved items.");
   await deleteDoc(pathFor(type,id));
 }
-async function loadCollection(type) {
-  if (!currentUser) return [];
-  try {
-    const snapshot = await getDocs(collection(db, "users", currentUser.uid, type));
-    return snapshot.docs.map(item => ({ id:item.id, ...item.data() }));
-  } catch (error) { toast("Could not load saved " + type); return []; }
+function upsertArchiveItem(item) {
+  const index=state.archive.findIndex(saved=>saved.id===item.id);
+  if(index<0)state.archive.unshift(item);
+  else state.archive[index]=item;
 }
-async function loadState() {
+async function loadCollection(type,userId=currentUser?.uid) {
+  if (!currentUser||!userId) throw new Error("Sign in to load saved items.");
+  const snapshot = await getDocs(collection(db, "users", userId, type));
+  return snapshot.docs.map(item => ({ id:item.id, ...item.data() }));
+}
+async function loadState(userId=currentUser?.uid) {
+  if(!currentUser||!userId)throw new Error("Sign in to restore your saved space.");
   const [profile, entries, intentions, captured, goals, drafts, books, rooms, archive] = await Promise.all([
-    getDoc(doc(db,"users",currentUser.uid)).then(s => s.exists()?s.data():{}),
-    loadCollection("entries"), loadCollection("intentions"), loadCollection("captures"),
-    loadCollection("goals"), loadCollection("drafts"), loadCollection("books"),
-    loadCollection("rooms"), loadCollection("archive")
+    getDoc(doc(db,"users",userId)).then(s => s.exists()?s.data():{}),
+    loadCollection("entries",userId), loadCollection("intentions",userId), loadCollection("captures",userId),
+    loadCollection("goals",userId), loadCollection("drafts",userId), loadCollection("books",userId),
+    loadCollection("rooms",userId), loadCollection("archive",userId)
   ]);
+  if(currentUser?.uid!==userId)return;
   state = { profile, entries, intentions, captured, goals, drafts, books, rooms, archive };
   applyProfilePreferences();
 }
@@ -263,10 +318,14 @@ function applyProfilePreferences() {
   state.profile.bio ||= legacyProfile.bio || "";
   state.profile.avatarUrl ||= legacyProfile.avatar || "";
   state.profile.publicBio ??= "";
-  const theme = state.profile.theme || "light";
-  const dark = theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme:dark)").matches);
+  const theme = state.profile.theme || "dark";
+  const dark = theme === "dark" || (theme === "system" && systemThemePreference.matches);
   document.body.classList.toggle("dark", dark);
+  document.body.classList.toggle("light", !dark);
   document.body.classList.toggle("large-text", !!state.profile.largeText);
+  document.body.classList.toggle("high-contrast", !!state.profile.highContrast);
+  document.body.classList.toggle("reduce-motion", !!state.profile.reduceMotion);
+  document.documentElement.classList.toggle("reduce-motion", !!state.profile.reduceMotion);
   const name = state.profile.displayName || currentUser?.displayName || currentUser?.email?.split("@")[0] || "Friend";
   $("accountName").textContent = name;
   $("avatarInitial").textContent = name[0]?.toUpperCase() || "M";
@@ -288,8 +347,15 @@ function applyProfilePreferences() {
   if(themeInput)themeInput.value=theme;
   const largeText=$("profileLargeText");
   if(largeText)largeText.checked=!!state.profile.largeText;
+  const highContrast=$("profileHighContrast");
+  if(highContrast)highContrast.checked=!!state.profile.highContrast;
+  const reduceMotion=$("profileReduceMotion");
+  if(reduceMotion)reduceMotion.checked=!!state.profile.reduceMotion;
   renderProfileAvatar();
 }
+systemThemePreference.addEventListener("change",()=>{
+  if(state.profile.theme==="system")applyProfilePreferences();
+});
 
 function authMode(mode) {
   ["login","signup","forgot"].forEach(name => $(name+"Form").hidden = name !== mode);
@@ -317,7 +383,10 @@ $("signupBtn").addEventListener("click", async () => {
   const name = $("signupName").value.trim(), email = $("signupEmail").value.trim(), password = $("signupPassword").value;
   $("signupError").textContent = "";
   if (!name || !email || !password) { $("signupError").textContent="Complete all fields."; return; }
-  if (password.length < 8) { $("signupError").textContent="Use at least 8 characters."; return; }
+  if (password.length < 8 || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+    $("signupError").textContent="Use at least 8 characters, including upper- and lowercase letters, a number, and a symbol.";
+    return;
+  }
   $("signupBtn").disabled=true;
   try {
     const credential = await createUserWithEmailAndPassword(auth,email,password);
@@ -368,7 +437,7 @@ function pageHeading(eyebrow,title,description) {
 }
 
 function renderHome() {
-  const date = new Intl.DateTimeFormat(undefined,{weekday:"long",month:"long",day:"numeric"}).format(new Date());
+  const date = new Intl.DateTimeFormat("en",{weekday:"long",month:"long",day:"numeric"}).format(new Date());
   const [affirmation,category] = affirmations[dailyIndex(affirmations)];
   const reflection = reflections[dailyIndex(reflections)];
   const discovery = discoveries[dailyIndex(discoveries)];
@@ -434,18 +503,60 @@ function renderIntentions() {
   list.innerHTML = state.intentions.length ? state.intentions.map(item=>`
     <div class="intention ${item.completed?"complete":""}"><input type="checkbox" data-intention-check="${item.id}" ${item.completed?"checked":""}><label>${escapeHtml(item.text)}</label><button data-intention-delete="${item.id}" aria-label="Remove intention">×</button></div>`).join("") : `<p class="field-note">No intentions yet.</p>`;
   list.querySelectorAll("[data-intention-check]").forEach(box=>box.addEventListener("change",async()=>{
-    const item=state.intentions.find(i=>i.id===box.dataset.intentionCheck); item.completed=box.checked;
-    await saveDocument("intentions",item.id,item); renderIntentions();
+    const item=state.intentions.find(i=>i.id===box.dataset.intentionCheck);
+    if(!item)return;
+    const previous=item.completed;
+    item.completed=box.checked;
+    try{await saveDocument("intentions",item.id,item);renderIntentions();}
+    catch(error){item.completed=previous;box.checked=previous;}
   }));
-  list.querySelectorAll("[data-intention-delete]").forEach(button=>button.addEventListener("click",async()=>{await deleteDocument("intentions",button.dataset.intentionDelete);state.intentions=state.intentions.filter(i=>i.id!==button.dataset.intentionDelete);renderIntentions();}));
+  list.querySelectorAll("[data-intention-delete]").forEach(button=>button.addEventListener("click",async()=>{
+    try{
+      await deleteDocument("intentions",button.dataset.intentionDelete);
+      state.intentions=state.intentions.filter(item=>item.id!==button.dataset.intentionDelete);
+      renderIntentions();
+    }catch(error){toast("Could not remove the intention: "+error.message);}
+  }));
 }
 function bindHomeActions(affirmation,category) {
-  $("addIntentionBtn")?.addEventListener("click",async()=>{const input=$("intentionInput");if(!input.value.trim())return;const item={id:crypto.randomUUID(),text:input.value.trim(),completed:false,date:localDateKey()};await saveDocument("intentions",item.id,item);state.intentions.push(item);input.value="";renderIntentions();});
-  $("quickCaptureBtn")?.addEventListener("click",async()=>{const input=$("quickCaptureInput");if(!input.value.trim())return;const item={id:crypto.randomUUID(),text:input.value.trim(),createdAt:Date.now(),moved:false};await saveDocument("captures",item.id,item);state.captured.push(item);input.value="";toast("Idea captured");});
-  $("reflectionInput")?.addEventListener("change",async()=>{const key="reflection_"+localDateKey();state.profile[key]=$("reflectionInput").value;await saveDocument("profile","main",{[key]:$("reflectionInput").value});toast("Private reflection saved");});
-  document.querySelector("[data-action='save-affirmation']")?.addEventListener("click",async()=>{const item={id:crypto.randomUUID(),text:affirmation,category,date:localDateKey(),savedAt:Date.now()};await saveDocument("archive",item.id,item);state.archive.unshift(item);toast("Affirmation saved");});
-  document.querySelector("[data-action='copy-affirmation']")?.addEventListener("click",async()=>{await navigator.clipboard.writeText(affirmation);toast("Affirmation copied");});
-  document.querySelector("[data-action='share-affirmation']")?.addEventListener("click",async()=>{if(navigator.share){await navigator.share({title:"Mawaysu affirmation",text:affirmation});}else{await navigator.clipboard.writeText(affirmation);toast("Sharing is unavailable; affirmation copied");}});
+  $("addIntentionBtn")?.addEventListener("click",async()=>{
+    const input=$("intentionInput");
+    if(!input.value.trim())return;
+    const item={id:crypto.randomUUID(),text:input.value.trim(),completed:false,date:localDateKey()};
+    try{await saveDocument("intentions",item.id,item);state.intentions.push(item);input.value="";renderIntentions();}
+    catch(error){console.error("Could not save the intention.",error);}
+  });
+  $("quickCaptureBtn")?.addEventListener("click",async()=>{
+    const input=$("quickCaptureInput");
+    if(!input.value.trim())return;
+    const item={id:crypto.randomUUID(),text:input.value.trim(),createdAt:Date.now(),moved:false};
+    try{await saveDocument("captures",item.id,item);state.captured.push(item);input.value="";toast("Idea captured");}
+    catch(error){console.error("Could not save the idea.",error);}
+  });
+  $("reflectionInput")?.addEventListener("change",async()=>{
+    const key="reflection_"+localDateKey();
+    const previous=state.profile[key];
+    state.profile[key]=$("reflectionInput").value;
+    try{
+      await saveDocument("profile","main",{[key]:$("reflectionInput").value});
+      toast("Private reflection saved");
+    }catch(error){state.profile[key]=previous;}
+  });
+  document.querySelector("[data-action='save-affirmation']")?.addEventListener("click",async()=>{
+    const item={id:crypto.randomUUID(),text:affirmation,category,date:localDateKey(),savedAt:Date.now()};
+    try{await saveDocument("archive",item.id,item);upsertArchiveItem(item);toast("Affirmation saved");}
+    catch(error){console.error("Could not save the affirmation.",error);}
+  });
+  document.querySelector("[data-action='copy-affirmation']")?.addEventListener("click",async()=>{
+    try{await navigator.clipboard.writeText(affirmation);toast("Affirmation copied");}
+    catch(error){toast("Could not copy the affirmation: "+error.message);}
+  });
+  document.querySelector("[data-action='share-affirmation']")?.addEventListener("click",async()=>{
+    try{
+      if(navigator.share)await navigator.share({title:"Mawaysu affirmation",text:affirmation});
+      else{await navigator.clipboard.writeText(affirmation);toast("Sharing is unavailable; affirmation copied");}
+    }catch(error){if(error.name!=="AbortError")toast("Could not share the affirmation: "+error.message);}
+  });
   document.querySelectorAll("[data-route-action]").forEach(button=>button.addEventListener("click",()=>location.hash=button.dataset.routeAction));
 }
 
@@ -486,7 +597,7 @@ async function publishCommunityNote(event) {
     error.textContent = "A poll needs a question and at least two choices.";
     return;
   }
-  if (new Set(options.map(option => option.toLocaleLowerCase())).size !== options.length) {
+  if (new Set(options.map(option => option.toLowerCase())).size !== options.length) {
     error.textContent = "Poll choices must be different.";
     return;
   }
@@ -618,7 +729,7 @@ async function loadCommunityNotes(reset) {
 function communityNoteDate(timestamp) {
   const date = timestamp?.toDate ? timestamp.toDate() : timestamp ? new Date(timestamp) : null;
   return date && !Number.isNaN(date.getTime())
-    ? new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"}).format(date)
+    ? new Intl.DateTimeFormat("en",{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"}).format(date)
     : "Just now";
 }
 
@@ -731,9 +842,7 @@ async function toggleProfileFeatured(noteId) {
     await saveDocument("profile","main",{featuredNoteIds});
     state.profile={...state.profile,featuredNoteIds};
     renderProfileWritingTab(profileWritingTab);
-  }catch(error){
-    toast("Could not update featured notes: "+error.message);
-  }
+  }catch(error){console.error("Could not update featured notes.",error);}
 }
 
 async function refreshCommunityNote(noteId) {
@@ -782,12 +891,13 @@ async function toggleCommunitySave(noteId) {
   const archiveId = `community-note-${note.id}`;
   try {
     if (note.saved) {
-      await deleteDocument("archive", archiveId);
-      state.archive = state.archive.filter(item => item.id !== archiveId);
+      const savedItems=state.archive.filter(item=>archivedCommunityNoteId(item)===note.id);
+      await Promise.all(savedItems.map(item=>deleteDocument("archive",item.id)));
+      state.archive=state.archive.filter(item=>archivedCommunityNoteId(item)!==note.id);
     } else {
       const saved = { id:archiveId, kind:"community-note", sourceNoteId:note.id, title:note.title || `Note by ${note.displayName || "Mawaysu member"}`, body:note.body, poll:note.poll || null, savedAt:Date.now() };
       await saveDocument("archive", archiveId, saved);
-      state.archive.unshift(saved);
+      upsertArchiveItem(saved);
     }
     note.saved = !note.saved;
     renderCommunityNotes();
@@ -899,9 +1009,9 @@ async function deleteCommunityNote(noteId) {
   try {
     await deleteCommunityNoteChildren(noteId);
     await deleteDoc(doc(db, "publicNotes", noteId));
-    const archiveId = `community-note-${noteId}`;
-    if (state.archive.some(item => item.id === archiveId)) await deleteDocument("archive", archiveId);
-    state.archive = state.archive.filter(item => item.id !== archiveId);
+    const savedItems=state.archive.filter(item=>archivedCommunityNoteId(item)===noteId);
+    await Promise.all(savedItems.map(item=>deleteDocument("archive",item.id)));
+    state.archive=state.archive.filter(item=>archivedCommunityNoteId(item)!==noteId);
     communityNotes = communityNotes.filter(item => item.id !== noteId);
     renderCommunityNotes();
     toast("Note deleted");
@@ -934,8 +1044,12 @@ function renderDiscover() {
   $("interestMap").innerHTML=interests.map(x=>`<button data-interest="${x}" class="${(state.profile.interests||[]).includes(x)? "selected":""}">${x}</button>`).join("");
   $("interestMap").querySelectorAll("[data-interest]").forEach(button=>button.addEventListener("click",async()=>{
     const interests=state.profile.interests||[];const name=button.dataset.interest;
-    state.profile.interests=interests.includes(name)?interests.filter(x=>x!==name):[...interests,name];
-    button.classList.toggle("selected");await saveDocument("profile","main",{interests:state.profile.interests});
+    const updated=interests.includes(name)?interests.filter(item=>item!==name):[...interests,name];
+    try{
+      await saveDocument("profile","main",{interests:updated});
+      state.profile.interests=updated;
+      button.classList.toggle("selected",updated.includes(name));
+    }catch(error){console.error("Could not save your interests.",error);}
   }));
 }
 
@@ -1088,6 +1202,7 @@ async function refreshConnections() {
   const requests = requestSnapshot.docs.map(item=>({id:item.id,...item.data()}));
   const connections = connectionSnapshot.docs.map(item=>({id:item.id,...item.data()}));
   const shares = shareSnapshot.docs.map(item=>({id:item.id,...item.data()}));
+  connectionShares=shares;
   const publications = publicationSnapshot.docs.map(item=>({id:item.id,...item.data()}));
   renderConnectionRequests(requests);
   renderConnectionList(connections);
@@ -1234,18 +1349,24 @@ async function removeConnection(connectionId, requestId) {
 
 async function sendAffirmation(connectionId, recipientId) {
   const affirmation = todayAffirmation();
+  const sentOn=localDateKey();
   const share = {
     senderId: currentUser.uid,
     recipientId,
     participantIds: [currentUser.uid, recipientId],
     connectionId,
     affirmationId: affirmation.id,
-    sentOn: localDateKey(),
+    sentOn,
     createdAt: serverTimestamp()
   };
   try {
-    const shareId = `${connectionId}_${currentUser.uid}_${recipientId}_${localDateKey()}`;
-    await setDoc(doc(db, "affirmationShares", shareId), share);
+    const shareId = `${connectionId}_${currentUser.uid}_${recipientId}_${sentOn}`;
+    const shareRef=doc(db,"affirmationShares",shareId);
+    if(connectionShares.some(item=>item.senderId===currentUser.uid&&item.recipientId===recipientId&&item.sentOn===sentOn)){
+      toast("You have already sent today's affirmation to this connection.");
+      return;
+    }
+    await setDoc(shareRef, share);
     toast("Affirmation sent");
     await refreshConnections();
   } catch (error) {
@@ -1258,8 +1379,20 @@ function renderAffirmationInbox(shares) {
     .sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)).slice(0,8);
   $("affirmationInbox").innerHTML = `<h3>Affirmations sent to you</h3>${received.length?received.map(item=>{
     const affirmation = socialAffirmations.find(value=>value.id===item.affirmationId);
-    return affirmation?`<blockquote class="inbox-affirmation">“${escapeHtml(affirmation.text)}”<cite>From a connection · ${escapeHtml(item.sentOn||"")}</cite></blockquote>`:`<p class="field-note">An affirmation from a connection is unavailable.</p>`;
+    const dismiss=`<button type="button" class="text-button" data-dismiss-affirmation="${escapeHtml(item.id)}">Dismiss</button>`;
+    return affirmation?`<article class="affirmation-inbox-item"><blockquote class="inbox-affirmation">“${escapeHtml(affirmation.text)}”<cite>From a connection · ${escapeHtml(item.sentOn||"")}</cite></blockquote>${dismiss}</article>`:`<article class="affirmation-inbox-item"><p class="field-note">An affirmation from a connection is unavailable.</p>${dismiss}</article>`;
   }).join(""):`<p class="field-note">Affirmations from your connections will appear here.</p>`}`;
+  document.querySelectorAll("[data-dismiss-affirmation]").forEach(button=>button.addEventListener("click",async()=>{
+    button.disabled=true;
+    try{
+      await deleteDoc(doc(db,"affirmationShares",button.dataset.dismissAffirmation));
+      toast("Affirmation dismissed");
+      await refreshConnections();
+    }catch(error){
+      button.disabled=false;
+      toast("Could not dismiss this affirmation: "+error.message);
+    }
+  }));
 }
 
 function renderCommunityAffirmations(publications) {
@@ -1307,8 +1440,12 @@ function appAnalysisRoute(view) {
 
 function renderAssessment() {
   let progress={};
-  try{progress=JSON.parse(localStorage.getItem("mawaesuQuizProgress")||"{}");}catch{}
-  const hasProgress=progress.route==="quiz"&&Number.isInteger(progress.index)&&progress.index>0;
+  try{
+    const stored=JSON.parse(readPrivateLocalData("quizProgress")||"{}");
+    if(stored&&typeof stored==="object"&&!Array.isArray(stored))progress=stored;
+  }catch{}
+  const hasProgress=progress.route==="quiz"&&Number.isInteger(progress.index)
+    &&progress.index>0&&progress.index<assessmentQuestions.length&&Array.isArray(progress.answers);
   routeContent.innerHTML=`${pageHeading("45 questions · about 2 minutes","To know you, take this test.","This reflective activity connects your answers to an archetype, a colour palette, and room suggestions. It is not a clinical assessment or a permanent identity.")}
     <section class="assessment-start panel">
       <p>There are no right or wrong answers. Choose the response that feels closest to you today; you can retake the quiz whenever you like.</p>
@@ -1321,23 +1458,32 @@ function renderAssessment() {
       quizIndex=0;
       quizScore=0;
       quizAnswers=[];
-      localStorage.removeItem("mawaesuQuizProgress");
+      removePrivateLocalData("quizProgress");
     }
     location.hash="quiz";
   });
   $("restartAssessmentBtn")?.addEventListener("click",()=>{
     quizIndex=0;quizScore=0;quizAnswers=[];
-    localStorage.removeItem("mawaesuQuizProgress");
+    removePrivateLocalData("quizProgress");
     location.hash="quiz";
   });
 }
 
 function renderQuiz() {
   let savedProgress={};
-  try{savedProgress=JSON.parse(localStorage.getItem("mawaesuQuizProgress")||"{}");}catch{}
+  try{
+    const stored=JSON.parse(readPrivateLocalData("quizProgress")||"{}");
+    if(stored&&typeof stored==="object"&&!Array.isArray(stored))savedProgress=stored;
+  }catch{}
   if(savedProgress.route==="quiz"&&Number.isInteger(savedProgress.index)&&savedProgress.index>=0&&savedProgress.index<assessmentQuestions.length){
     quizIndex=savedProgress.index;
-    quizAnswers=Array.isArray(savedProgress.answers)?savedProgress.answers:[];
+    quizAnswers=Array.isArray(savedProgress.answers)
+      ?savedProgress.answers.slice(0,assessmentQuestions.length)
+      :[];
+  }
+  if(!Number.isInteger(quizIndex)||quizIndex<0||quizIndex>=assessmentQuestions.length){
+    quizIndex=0;
+    quizAnswers=[];
   }
   const progress=Math.round((quizIndex/assessmentQuestions.length)*100);
   routeContent.innerHTML=`${pageHeading("Self-discovery","Archetype Quiz","Choose one response for each question. Your answers are used to calculate your reflective result.")}
@@ -1352,19 +1498,28 @@ function renderQuiz() {
     quizAnswers[quizIndex]=assessmentChoiceScores[Number(button.dataset.assessmentChoice)];
     quizIndex+=1;
     if(quizIndex>=assessmentQuestions.length){completeAssessment();return;}
-    localStorage.setItem("mawaesuQuizProgress",JSON.stringify({route:"quiz",index:quizIndex,answers:quizAnswers}));
+    storePrivateLocalData("quizProgress",JSON.stringify({route:"quiz",index:quizIndex,answers:quizAnswers}));
     renderQuiz();
   }));
   $("previousQuestionBtn").addEventListener("click",()=>{
     if(quizIndex===0)return;
     quizIndex-=1;
-    localStorage.setItem("mawaesuQuizProgress",JSON.stringify({route:"quiz",index:quizIndex,answers:quizAnswers}));
+    storePrivateLocalData("quizProgress",JSON.stringify({route:"quiz",index:quizIndex,answers:quizAnswers}));
     renderQuiz();
   });
   $("leaveQuizBtn").addEventListener("click",()=>location.hash="assessment");
 }
 
 async function completeAssessment() {
+  const firstUnanswered=assessmentQuestions.findIndex((_,index)=>
+    !Number.isInteger(quizAnswers[index])||quizAnswers[index]<0||quizAnswers[index]>3
+  );
+  if(firstUnanswered>=0){
+    quizIndex=firstUnanswered;
+    toast("Please answer every question before viewing your result.");
+    renderQuiz();
+    return;
+  }
   quizScore=quizAnswers.reduce((total,value)=>total+(Number.isInteger(value)?value:0),0);
   const score=Math.round(quizScore/(assessmentQuestions.length*3)*100);
   const archetype=assessmentArchetypes.reduce((closest,item,index)=>{
@@ -1373,9 +1528,12 @@ async function completeAssessment() {
   const result={name:archetype[0],desc:archetype[1]};
   const archetypeTopThree=[result];
   state.profile={...state.profile,archetypeTopThree,archetypeScore:String(score),onboardingComplete:true};
-  localStorage.setItem("archetypeTopThree",JSON.stringify(archetypeTopThree));
-  localStorage.setItem("archetypeScore",String(score));
-  localStorage.removeItem("mawaesuQuizProgress");
+  storePrivateLocalData("archetypeTopThree",JSON.stringify(archetypeTopThree));
+  storePrivateLocalData("archetypeScore",String(score));
+  removePrivateLocalData("quizProgress");
+  quizIndex=0;
+  quizAnswers=[];
+  quizScore=0;
   try{
     await setDoc(doc(db,"users",currentUser.uid),{
       archetypeTopThree,archetypeScore:String(score),onboardingComplete:true,updatedAt:serverTimestamp()
@@ -1389,12 +1547,12 @@ async function completeAssessment() {
 function renderArchetypeResult() {
   let saved=state.profile.archetypeTopThree;
   if(!Array.isArray(saved)||!saved.length){
-    try{saved=JSON.parse(localStorage.getItem("archetypeTopThree")||"[]");}catch{saved=[];}
+    try{saved=JSON.parse(readPrivateLocalData("archetypeTopThree")||"[]");}catch{saved=[];}
   }
   const archetype=saved[0];
   if(!archetype){routeContent.innerHTML=`${pageHeading("Self-discovery","Your archetype","Take the reflection quiz to see your result.")}<a class="primary-button" href="#assessment">Start the quiz</a>`;return;}
   const details=(archetype.desc||"").split("\n").map(line=>line.split(": "));
-  const scoreValue=state.profile.archetypeScore??localStorage.getItem("archetypeScore");
+  const scoreValue=state.profile.archetypeScore??readPrivateLocalData("archetypeScore");
   const score=scoreValue===null||scoreValue===""?null:Number(scoreValue);
   const palette=score===null?null:savedColorProfiles.find(item=>score>=item.range[0]&&score<=item.range[1]);
   const colors=palette?.core||["#173d32","#b7c8a9","#f2c14e","#65445f","#df8165"];
@@ -1436,7 +1594,7 @@ function renderArchetypeResult() {
 }
 
 function renderColorAnalysisPage() {
-  const scoreValue=state.profile.archetypeScore??localStorage.getItem("archetypeScore");
+  const scoreValue=state.profile.archetypeScore??readPrivateLocalData("archetypeScore");
   const score=scoreValue===null||scoreValue===""?NaN:Number(scoreValue);
   const palette=savedColorProfiles.find(item=>Number.isFinite(score)&&score>=item.range[0]&&score<=item.range[1]);
   const archetype=state.profile.archetypeTopThree?.[0];
@@ -1478,7 +1636,7 @@ function renderColorAnalysisPage() {
 
 function renderRoomAnalysisPage() {
   const archetype=state.profile.archetypeTopThree?.[0];
-  const scoreValue=state.profile.archetypeScore??localStorage.getItem("archetypeScore");
+  const scoreValue=state.profile.archetypeScore??readPrivateLocalData("archetypeScore");
   const score=scoreValue===null||scoreValue===""?NaN:Number(scoreValue);
   const palette=savedColorProfiles.find(item=>Number.isFinite(score)&&score>=item.range[0]&&score<=item.range[1]);
   const colors=palette?.core||["#a3bfa8","#7fb7b7","#b2d4e1","#f5f1e3","#d8a7a7"];
@@ -1716,18 +1874,22 @@ function renderRoomAnalysisIllustration(colors) {
   </svg>`;
 }
 
-function createArchetypeShareCardBlob(archetype,mantra,colors) {
+async function createArchetypeShareCardBlob(archetype,mantra,colors) {
   const canvas=document.createElement("canvas");
   canvas.width=1080;canvas.height=1350;
   const context=canvas.getContext("2d");
   if(!context)throw new Error("Your browser could not prepare the share card.");
   const background=context.createLinearGradient(0,0,1080,1350);
-  background.addColorStop(0,"#173d32");background.addColorStop(.58,"#263d35");background.addColorStop(1,"#65445f");
+  background.addColorStop(0,"#1b0013");background.addColorStop(.58,"#390522");background.addColorStop(1,"#4a1233");
   context.fillStyle=background;context.fillRect(0,0,1080,1350);
   context.fillStyle="#ffffff0c";context.beginPath();context.arc(890,205,265,0,Math.PI*2);context.fill();
   context.fillStyle="#ffffff0a";context.beginPath();context.arc(140,1130,330,0,Math.PI*2);context.fill();
-  context.fillStyle="#f3d37e";context.font="700 30px Segoe UI, sans-serif";context.fillText("Mawaysu",92,112);
-  context.fillStyle="#f5eee4a8";context.font="500 18px Segoe UI, sans-serif";context.fillText("KNOW YOURSELF · UNDERSTAND YOUR WORLD",92,151);
+  const logo=new Image();
+  logo.src=new URL("logo.png",location.href).href;
+  await logo.decode();
+  context.drawImage(logo,80,48,116,116);
+  context.fillStyle="#d5afc1";context.font="700 30px Segoe UI, sans-serif";context.fillText("Mawaysu",222,99);
+  context.fillStyle="#f3e6edb8";context.font="500 18px Segoe UI, sans-serif";context.fillText("TO KNOW YOU, BE YOU.",222,135);
   const centerX=540,centerY=365;
   for(let i=0;i<5;i++){
     context.beginPath();context.arc(centerX,centerY,156+i*21,0,Math.PI*2);context.strokeStyle=colors[i%colors.length]+"55";context.lineWidth=2;context.stroke();
@@ -1738,12 +1900,12 @@ function createArchetypeShareCardBlob(archetype,mantra,colors) {
   context.beginPath();context.ellipse(centerX-35,centerY-70,55,26,-.5,0,Math.PI*2);context.fillStyle="#ffffff3a";context.fill();
   const symbol=archetype.name.trim().split(/\s+/)[0];
   context.textAlign="center";context.font="88px Segoe UI Emoji, Segoe UI, sans-serif";context.fillStyle="#fff";context.fillText(symbol,centerX,centerY+30);
-  context.textAlign="left";context.fillStyle="#f3d37e";context.font="700 22px Segoe UI, sans-serif";context.fillText("A REFLECTION TO CARRY WITH YOU",92,642);
-  context.fillStyle="#fffaf0";context.font="700 58px Georgia, serif";
+  context.textAlign="left";  context.fillStyle="#d5afc1";context.font="700 22px Segoe UI, sans-serif";context.fillText("A REFLECTION TO CARRY WITH YOU",92,642);
+  context.fillStyle="#f3e6ed";context.font="700 58px Georgia, serif";
   const nameLines=wrapShareText(context,archetype.name,890);
   nameLines.slice(0,2).forEach((line,index)=>context.fillText(line,92,724+index*70));
   if(mantra){
-    context.fillStyle="#f5eee4";context.font="italic 34px Georgia, serif";
+    context.fillStyle="#f3e6ed";context.font="italic 34px Georgia, serif";
     wrapShareText(context,`“${mantra}”`,850).slice(0,3).forEach((line,index)=>context.fillText(line,92,890+index*48));
   }
   const swatchY=1125,swatchWidth=152,gap=44;
@@ -1751,8 +1913,8 @@ function createArchetypeShareCardBlob(archetype,mantra,colors) {
     const x=92+index*(swatchWidth+gap);
     context.fillStyle=color;roundCanvasRect(context,x,swatchY,swatchWidth,54,18);context.fill();
   });
-  context.fillStyle="#f5eee4b8";context.font="500 19px Segoe UI, sans-serif";context.fillText("A starting point for reflection · not a label or diagnosis",92,1240);
-  context.fillStyle="#f3d37e";context.font="700 19px Segoe UI, sans-serif";context.fillText("Mawaysu  ·  mawaysu.web.app",92,1296);
+  context.fillStyle="#f3e6edb8";context.font="500 19px Segoe UI, sans-serif";context.fillText("A starting point for reflection · not a label or diagnosis",92,1240);
+  context.fillStyle="#d5afc1";context.font="700 19px Segoe UI, sans-serif";context.fillText("Mawaysu  ·  mawaysu.web.app",92,1296);
   return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error("Your browser could not create the share-card image.")),"image/png"));
 }
 
@@ -1826,11 +1988,11 @@ function renderInlineColorAnalysis(score, archetype) {
 function renderProfile() {
   let stored = state.profile.archetypeTopThree;
   if (!Array.isArray(stored) || !stored.length) {
-  try { stored = JSON.parse(localStorage.getItem("archetypeTopThree") || "[]"); }
+  try { stored = JSON.parse(readPrivateLocalData("archetypeTopThree") || "[]"); }
   catch { stored = []; }
   }
   const archetype = stored?.[0];
-  const score = state.profile.archetypeScore ?? localStorage.getItem("archetypeScore");
+  const score = state.profile.archetypeScore ?? readPrivateLocalData("archetypeScore");
   const displayName=state.profile.displayName||currentUser?.displayName||currentUser?.email?.split("@")[0]||"Friend";
   const {text:dailyAffirmation,category:affirmationCategory}=todayAffirmation();
   const profileAffirmation=archetype?.name?.includes("The Quiet Fighter")
@@ -1861,6 +2023,8 @@ function renderProfile() {
           <label>Short public bio (optional)<textarea id="profilePublicBio" maxlength="120" placeholder="Visible to people who look up your username"></textarea></label>
           <label>Interface theme<select id="profileTheme"><option value="light">Light</option><option value="dark">Dark</option><option value="system">System</option></select></label>
           <label class="profile-checkbox"><input id="profileLargeText" type="checkbox" /> Use larger interface text</label>
+          <label class="profile-checkbox"><input id="profileHighContrast" type="checkbox" /> Increase contrast</label>
+          <label class="profile-checkbox"><input id="profileReduceMotion" type="checkbox" /> Reduce motion</label>
           <p class="field-note profile-privacy-note">Your journal, goals, and personal notes remain private. Only your username, display name, and optional short public bio are shown to people who look up your username.</p>
         </details>
       </article>
@@ -2009,7 +2173,9 @@ async function saveProfilePage(event) {
     avatarSymbol:state.profile.avatarSymbol||"",
     avatarUrl:state.profile.avatarSymbol?null:(state.profile.avatarUrl||null),
     theme:$("profileTheme").value,
-    largeText:$("profileLargeText").checked
+    largeText:$("profileLargeText").checked,
+    highContrast:$("profileHighContrast").checked,
+    reduceMotion:$("profileReduceMotion").checked
   };
   const localUsernameChangeAt=new Date();
   if(changingUsername){
@@ -2049,14 +2215,18 @@ async function saveProfilePage(event) {
 
 async function exportUserData() {
   try {
-    const [likedNotes, pollVotes, accountRequests, postsByAuthor, postsByLegacyAuthor, commentsByAuthor, commentsByLegacyAuthor] = await Promise.all([
+    const [likedNotes, pollVotes, accountRequests, postsByAuthor, postsByLegacyAuthor, commentsByAuthor, commentsByLegacyAuthor, connectionRequests, connections, affirmationShares, publicAffirmation] = await Promise.all([
       getDocs(collection(db,"users",currentUser.uid,"likedNotes")),
       getDocs(collection(db,"users",currentUser.uid,"pollVotes")),
       getDocs(collection(db,"users",currentUser.uid,"accountRequests")),
       getDocs(query(collection(db,"publicNotes"),where("authorId","==",currentUser.uid))),
       getDocs(query(collection(db,"publicNotes"),where("authorUid","==",currentUser.uid))),
       getDocs(query(collectionGroup(db,"comments"),where("authorId","==",currentUser.uid))),
-      getDocs(query(collectionGroup(db,"comments"),where("authorUid","==",currentUser.uid)))
+      getDocs(query(collectionGroup(db,"comments"),where("authorUid","==",currentUser.uid))),
+      getDocs(query(socialCollections.requests,where("participantIds","array-contains",currentUser.uid))),
+      getDocs(query(socialCollections.connections,where("memberIds","array-contains",currentUser.uid))),
+      getDocs(query(socialCollections.shares,where("participantIds","array-contains",currentUser.uid))),
+      getDoc(doc(db,"publicAffirmations",currentUser.uid))
     ]);
     const authoredNotes = [...new Map([...postsByAuthor.docs,...postsByLegacyAuthor.docs].map(item=>[item.id,item])).values()];
     const authoredComments = [...new Map([...commentsByAuthor.docs,...commentsByLegacyAuthor.docs].map(item=>[item.ref.path,item])).values()];
@@ -2064,6 +2234,12 @@ async function exportUserData() {
       profile:state.profile,entries:state.entries,intentions:state.intentions,captures:state.captured,
       goals:state.goals,drafts:state.drafts,books:state.books,rooms:state.rooms,archive:state.archive,
       accountRequests:accountRequests.docs.map(item=>({id:item.id,...item.data()})),
+      social:{
+        connectionRequests:connectionRequests.docs.map(item=>({id:item.id,...item.data()})),
+        connections:connections.docs.map(item=>({id:item.id,...item.data()})),
+        affirmationShares:affirmationShares.docs.map(item=>({id:item.id,...item.data()})),
+        publicAffirmation:publicAffirmation.exists()?publicAffirmation.data():null
+      },
       community:{
         authoredNotes:authoredNotes.map(item=>({id:item.id,...item.data()})),
         comments:authoredComments.map(item=>({id:item.id,noteId:item.ref.parent.parent?.id,...item.data()})),
@@ -2073,7 +2249,8 @@ async function exportUserData() {
     };
     const blob=new Blob([JSON.stringify(downloadable,null,2)],{type:"application/json"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="mawaysu-data.json";link.click();URL.revokeObjectURL(url);
+    link.href=url;link.download="mawaysu-data.json";link.click();
+    window.setTimeout(()=>URL.revokeObjectURL(url),1000);
   } catch(error) {
     toast("Could not export your data: " + error.message);
   }
@@ -2092,6 +2269,50 @@ async function requestAccountChange(type) {
   }
 }
 
+function reauthenticateForAccountDeletion() {
+  if(!currentUser?.email){
+    toast("This account cannot be reverified with an email password. Contact support before deleting it.");
+    return Promise.resolve(false);
+  }
+  const dialog=$("deleteAccountReauthDialog");
+  const form=$("deleteAccountReauthForm");
+  const passwordInput=$("deleteAccountPassword");
+  const errorMessage=$("deleteAccountReauthError");
+  const submitButton=$("confirmDeleteAccountReauth");
+  const cancelButton=$("cancelDeleteAccountReauth");
+  dialog.returnValue="";
+  passwordInput.value="";
+  errorMessage.textContent="";
+  return new Promise(resolve=>{
+    const onClose=()=>{
+      form.removeEventListener("submit",onSubmit);
+      cancelButton.removeEventListener("click",onCancel);
+      resolve(dialog.returnValue==="verified");
+    };
+    const onCancel=()=>dialog.close("cancel");
+    const onSubmit=async event=>{
+      event.preventDefault();
+      errorMessage.textContent="";
+      submitButton.disabled=true;
+      try{
+        const credential=EmailAuthProvider.credential(currentUser.email,passwordInput.value);
+        await reauthenticateWithCredential(currentUser,credential);
+        dialog.close("verified");
+      }catch(error){
+        errorMessage.textContent=friendlyAuthError(error);
+        passwordInput.focus();
+      }finally{
+        submitButton.disabled=false;
+      }
+    };
+    dialog.addEventListener("close",onClose,{once:true});
+    form.addEventListener("submit",onSubmit);
+    cancelButton.addEventListener("click",onCancel);
+    dialog.showModal();
+    passwordInput.focus();
+  });
+}
+
 async function deleteAssessmentResults() {
   if(!confirm("Delete your saved archetype, colour and room results? Your account, profile, and other data will remain. You can retake the assessment later."))return;
   try{
@@ -2099,8 +2320,8 @@ async function deleteAssessmentResults() {
       archetypeTopThree:null,archetypeScore:null,onboardingComplete:false,updatedAt:serverTimestamp()
     },{merge:true});
     state.profile={...state.profile,archetypeTopThree:null,archetypeScore:null,onboardingComplete:false};
-    localStorage.removeItem("archetypeTopThree");
-    localStorage.removeItem("archetypeScore");
+    removePrivateLocalData("archetypeTopThree");
+    removePrivateLocalData("archetypeScore");
     toast("Assessment results deleted");
     location.hash="assessment";
   }catch(error){
@@ -2110,7 +2331,13 @@ async function deleteAssessmentResults() {
 
 async function deleteAccount() {
   if(!confirm("Delete your Mawaysu account? This cannot be undone."))return;
+  const verified=await reauthenticateForAccountDeletion();
+  if(!verified)return;
+  const deletedUserId=currentUser.uid;
+  const deleteButton=$("profileDeleteAccountBtn");
+  if(deleteButton)deleteButton.disabled=true;
   try{
+    clearPrivateLocalStorage(deletedUserId);
     await deleteOwnCommunityData();
     const accountRequests=await getDocs(collection(db,"users",currentUser.uid,"accountRequests"));
     await Promise.all(accountRequests.docs.map(item=>deleteDoc(item.ref)));
@@ -2118,12 +2345,17 @@ async function deleteAccount() {
       const items=await loadCollection(type);
       await Promise.all(items.map(item=>deleteDoc(pathFor(type,item.id))));
     }
-    for(const name of ["connectionRequests","connections","affirmationShares"]){
-      const snapshot=await getDocs(query(collection(db,name),where("participantIds","array-contains",currentUser.uid)));
-      await Promise.all(snapshot.docs.map(item=>deleteDoc(item.ref)));
-    }
+    const [connectionRequests,connections,affirmationShares]=await Promise.all([
+      getDocs(query(socialCollections.requests,where("participantIds","array-contains",currentUser.uid))),
+      getDocs(query(socialCollections.connections,where("memberIds","array-contains",currentUser.uid))),
+      getDocs(query(socialCollections.shares,where("participantIds","array-contains",currentUser.uid)))
+    ]);
+    await Promise.all([...connectionRequests.docs,...connections.docs,...affirmationShares.docs].map(item=>deleteDoc(item.ref)));
     await deleteDoc(doc(db,"publicAffirmations",currentUser.uid));
-    if(state.profile.avatarPath)await deleteDoc(storageRef(storage,state.profile.avatarPath));
+    if(state.profile.avatarPath){
+      try{await deleteObject(storageRef(storage,state.profile.avatarPath));}
+      catch(error){if(error.code!=="storage/object-not-found")throw error;}
+    }
     const accountBatch=writeBatch(db);
     accountBatch.delete(doc(db,"publicProfiles",currentUser.uid));
     if(state.profile.publicHandle)accountBatch.delete(doc(db,"usernames",state.profile.publicHandle));
@@ -2132,7 +2364,9 @@ async function deleteAccount() {
     await deleteUser(currentUser);
     toast("Account deleted");
   }catch(error){
-    toast(error.code==="auth/requires-recent-login"?"For security, sign out and sign back in before deleting your account.":"Account deletion could not be completed: "+error.message);
+    toast("Account deletion could not be completed: "+error.message);
+  }finally{
+    if(deleteButton&&currentUser)deleteButton.disabled=false;
   }
 }
 
@@ -2214,13 +2448,24 @@ function renderLearn() {
     $("learnCount").textContent=`${matching.length} published learning modules · ${articles.length} total across ${new Set(articles.map(article=>article.category)).size} subjects`;
     $("learnList").innerHTML=matching.map(a=>`<article class="feature-card learning-card"><p class="eyebrow">${escapeHtml(a.category)}</p><h2>${escapeHtml(a.title)}</h2><p>${escapeHtml(a.intro)}</p><div class="lesson-meta"><span>${a.minutes} min</span><span>${a.level}</span></div><div class="lesson-actions"><button class="text-button" data-open-topic="${escapeHtml(a.title)}">Open module →</button><button class="text-button" data-save-topic="${escapeHtml(a.title)}" aria-label="Save ${escapeHtml(a.title)}">♡ Save</button></div></article>`).join("")||`<article class="panel"><p>No published modules match these filters yet. Try another subject or search.</p></article>`;
     document.querySelectorAll("[data-open-topic]").forEach(button=>button.addEventListener("click",()=>renderLesson(articles.find(a=>a.title===button.dataset.openTopic))));
-    document.querySelectorAll("[data-save-topic]").forEach(button=>button.addEventListener("click",async()=>{const article=articles.find(a=>a.title===button.dataset.saveTopic);const item={id:`topic-${article.title.toLowerCase().replace(/[^a-z0-9]+/g,"-")}`,title:article.title,category:article.category,kind:"learning-topic",url:article.url};await saveDocument("archive",item.id,item);state.archive.unshift(item);toast("Topic saved to your archive");}));
+    document.querySelectorAll("[data-save-topic]").forEach(button=>button.addEventListener("click",async()=>{
+      const article=articles.find(item=>item.title===button.dataset.saveTopic);
+      if(!article)return;
+      const item={id:`topic-${article.title.toLowerCase().replace(/[^a-z0-9]+/g,"-")}`,title:article.title,category:article.category,kind:"learning-topic",url:article.url};
+      try{await saveDocument("archive",item.id,item);upsertArchiveItem(item);toast("Topic saved to your archive");}
+      catch(error){console.error("Could not save the learning topic.",error);}
+    }));
   }
   function renderLesson(article){
+    if(!article)return;
     routeContent.innerHTML=`<button id="backToTopics" class="text-button">← All topics</button>${pageHeading(escapeHtml(article.category),escapeHtml(article.title),`${article.minutes} minute read · ${article.level}`)}
       <article class="lesson-layout"><div class="lesson-main"><section class="lesson-section"><p class="eyebrow">Introduction</p><p>${escapeHtml(article.intro)}</p></section><section class="lesson-section"><p class="eyebrow">Explore the idea</p><p>${escapeHtml(article.lesson)}</p></section><section class="lesson-section"><p class="eyebrow">Key concepts</p><ul>${article.concepts.map(term=>`<li><strong>${escapeHtml(term)}</strong></li>`).join("")}</ul></section><section class="lesson-section"><p class="eyebrow">Everyday example</p><p>${escapeHtml(article.example)}</p></section><section class="lesson-section"><details><summary>Optional knowledge check</summary><p>Try answering these in your own words. This reflection is not graded.</p><ol><li>How would you explain ${escapeHtml(article.title)} in one or two sentences?</li><li>Which two key concepts from this lesson are most useful, and why?</li><li>What example from your own experience connects to this topic?</li><li>What evidence would help you check an assumption about this topic?</li><li>What question would you like to explore next?</li></ol></details></section><section class="lesson-section"><p class="eyebrow">Further reading</p><p>This introduction is a starting point. Consult the linked reference and related topics for deeper exploration.</p><a class="tile-link" href="${article.url}" target="_blank" rel="noopener">Reference: ${escapeHtml(article.source)} ↗</a></section></div><aside class="lesson-aside"><p class="eyebrow">Continue exploring</p>${article.related.map(title=>`<button class="related-topic" data-related="${escapeHtml(title)}">${escapeHtml(title)} →</button>`).join("")}<button id="completeTopicBtn" class="primary-button">Mark as explored</button></aside></article>`;
     $("backToTopics").addEventListener("click",renderLearn);
-    $("completeTopicBtn").addEventListener("click",async()=>{const item={id:`learned-${article.title.toLowerCase().replace(/[^a-z0-9]+/g,"-")}`,title:article.title,category:article.category,kind:"completed-reading",completedAt:Date.now()};await saveDocument("archive",item.id,item);state.archive.unshift(item);toast("Added to your learning history");});
+    $("completeTopicBtn").addEventListener("click",async()=>{
+      const item={id:`learned-${article.title.toLowerCase().replace(/[^a-z0-9]+/g,"-")}`,title:article.title,category:article.category,kind:"completed-reading",completedAt:Date.now()};
+      try{await saveDocument("archive",item.id,item);upsertArchiveItem(item);toast("Added to your learning history");}
+      catch(error){console.error("Could not save learning progress.",error);}
+    });
     document.querySelectorAll("[data-related]").forEach(button=>button.addEventListener("click",()=>{const related=articles.find(item=>item.title===button.dataset.related);if(related)renderLesson(related);else toast("That module is not published yet");}));
   }
   $("learnSearch").addEventListener("input",renderArticles);$("learnFilter").addEventListener("change",renderArticles);$("learnLevel").addEventListener("change",renderArticles);renderArticles();
@@ -2240,10 +2485,29 @@ function renderJournal() {
   }
   function openEntryEditor(entry={}) {
     $("journalArea").innerHTML=`<section class="editor"><label>Title<input id="entryTitle" value="${escapeHtml(entry.title||"")}"></label><label>Category<select id="entryCategory"><option ${entry.category==="Reflection"?"selected":""}>Reflection</option><option ${entry.category==="Memory"?"selected":""}>Memory</option><option ${entry.category==="Ideas"?"selected":""}>Ideas</option><option ${entry.category==="Learning"?"selected":""}>Learning</option><option ${entry.category==="Gratitude"?"selected":""}>Gratitude</option></select></label><textarea id="entryBody" aria-label="Journal entry">${escapeHtml(entry.body||"")}</textarea><div class="dialog-actions"><button id="deleteEntryBtn" class="danger-button" ${entry.id?"":"hidden"}>Delete</button><button id="cancelEntryBtn" class="secondary-button">Back</button><button id="saveEntryBtn" class="primary-button">Save entry</button></div></section>`;
-    let timer; $("entryBody").addEventListener("input",()=>{clearTimeout(timer);timer=setTimeout(()=>saveEntry(false),900)});
-    $("saveEntryBtn").addEventListener("click",()=>saveEntry(true));$("cancelEntryBtn").addEventListener("click",renderEntries);
-    $("deleteEntryBtn").addEventListener("click",async()=>{if(!confirm("Delete this private entry?"))return;await deleteDocument("entries",entry.id);state.entries=state.entries.filter(e=>e.id!==entry.id);renderEntries();});
-    async function saveEntry(show){const data={id:entry.id||crypto.randomUUID(),title:$("entryTitle").value.trim(),category:$("entryCategory").value,body:$("entryBody").value,updated:Date.now(),created:entry.created||Date.now()};await saveDocument("entries",data.id,data);const index=state.entries.findIndex(e=>e.id===data.id);index>=0?state.entries[index]=data:state.entries.push(data);entry=data;if(show){toast("Entry saved");renderEntries();}}
+    const titleField=$("entryTitle"),categoryField=$("entryCategory"),bodyField=$("entryBody");
+    let timer;
+    bodyField.addEventListener("input",()=>{clearTimeout(timer);timer=setTimeout(()=>saveEntry(false),900)});
+    $("saveEntryBtn").addEventListener("click",()=>{clearTimeout(timer);saveEntry(true);});
+    $("cancelEntryBtn").addEventListener("click",renderEntries);
+    $("deleteEntryBtn").addEventListener("click",async()=>{
+      if(!confirm("Delete this private entry?"))return;
+      clearTimeout(timer);
+      try{
+        await deleteDocument("entries",entry.id);
+        state.entries=state.entries.filter(item=>item.id!==entry.id);
+        renderEntries();
+      }catch(error){toast("Could not delete the journal entry: "+error.message);}
+    });
+    async function saveEntry(show){
+      const data={id:entry.id||crypto.randomUUID(),title:titleField.value.trim(),category:categoryField.value,body:bodyField.value,updated:Date.now(),created:entry.created||Date.now()};
+      try{await saveDocument("entries",data.id,data);}
+      catch(error){return;}
+      const index=state.entries.findIndex(item=>item.id===data.id);
+      index>=0?state.entries[index]=data:state.entries.push(data);
+      entry=data;
+      if(show){toast("Entry saved");renderEntries();}
+    }
   }
 }
 
@@ -2255,24 +2519,82 @@ function renderCreate() {
   function renderDrafts(){const q=$("draftSearch").value.toLowerCase();const filtered=state.drafts.filter(d=>`${d.title} ${d.body}`.toLowerCase().includes(q));$("draftArea").innerHTML=filtered.length?filtered.map(d=>`<article class="entry-card" data-draft="${d.id}"><h3>${escapeHtml(d.title||"Untitled project")}</h3><p>${escapeHtml((d.body||"").slice(0,180))}</p></article>`).join(""):`<article class="panel"><h2>Start with a shape</h2><p>A poem, story, essay, or collection of ideas can begin with a few lines.</p></article>`;document.querySelectorAll("[data-draft]").forEach(card=>card.addEventListener("click",()=>openDraft(state.drafts.find(d=>d.id===card.dataset.draft))));}
   function openDraft(draft){
     $("draftArea").innerHTML=`<section class="editor"><label>Project title<input id="draftTitle" value="${escapeHtml(draft.title||"")}"></label><label>Format<select id="draftFormat"><option ${draft.format==="Poetry"?"selected":""}>Poetry</option><option ${draft.format==="Story"?"selected":""}>Story</option><option ${draft.format==="Essay"?"selected":""}>Essay</option><option ${draft.format==="Brainstorm"?"selected":""}>Brainstorm</option></select></label><textarea id="draftBody" aria-label="Creative text">${escapeHtml(draft.body||"")}</textarea><div class="dialog-actions"><button id="deleteDraftBtn" class="danger-button" ${draft.id?"":"hidden"}>Delete</button><button id="cancelDraftBtn" class="secondary-button">Back</button><button id="saveDraftBtn" class="primary-button">Save draft</button></div></section>`;
-    $("saveDraftBtn").addEventListener("click",async()=>{const data={id:draft.id||crypto.randomUUID(),title:$("draftTitle").value.trim(),format:$("draftFormat").value,body:$("draftBody").value,updated:Date.now()};await saveDocument("drafts",data.id,data);const i=state.drafts.findIndex(d=>d.id===data.id);i>=0?state.drafts[i]=data:state.drafts.push(data);toast("Draft saved");renderDrafts();});
-    $("cancelDraftBtn").addEventListener("click",renderDrafts);$("deleteDraftBtn").addEventListener("click",async()=>{await deleteDocument("drafts",draft.id);state.drafts=state.drafts.filter(d=>d.id!==draft.id);renderDrafts();});
+    $("saveDraftBtn").addEventListener("click",async()=>{
+      const data={id:draft.id||crypto.randomUUID(),title:$("draftTitle").value.trim(),format:$("draftFormat").value,body:$("draftBody").value,updated:Date.now()};
+      try{
+        await saveDocument("drafts",data.id,data);
+        const index=state.drafts.findIndex(item=>item.id===data.id);
+        if(index<0)state.drafts.push(data);else state.drafts[index]=data;
+        toast("Draft saved");
+        renderDrafts();
+      }catch(error){console.error("Could not save the draft.",error);}
+    });
+    $("cancelDraftBtn").addEventListener("click",renderDrafts);
+    $("deleteDraftBtn").addEventListener("click",async()=>{
+      try{
+        await deleteDocument("drafts",draft.id);
+        state.drafts=state.drafts.filter(item=>item.id!==draft.id);
+        renderDrafts();
+      }catch(error){toast("Could not delete the draft: "+error.message);}
+    });
   }
 }
 
 function renderSpaces() {
+  const scoreValue=state.profile.archetypeScore??readPrivateLocalData("archetypeScore");
+  const score=scoreValue===null||scoreValue===""?NaN:Number(scoreValue);
+  const palette=savedColorProfiles.find(item=>Number.isFinite(score)&&score>=item.range[0]&&score<=item.range[1]);
+  const roomColors=palette?.core||["#390522","#4a1233","#d5afc1","#b7a0ce"];
   routeContent.innerHTML=`${pageHeading("Your physical environment","Spaces","Practical design ideas for renters, shared homes, small rooms, and different budgets.")}`
     +`<section class="panel"><h2>Room concept</h2><form id="roomForm" class="room-form"><label>Room type<select id="roomType"><option>Bedroom</option><option>Study</option><option>Living room</option><option>Kitchen</option><option>Shared space</option></select></label><label>Approximate dimensions<input id="roomSize" placeholder="e.g. 4 × 3 metres"></label><label>Natural light<select id="roomLight"><option>Low</option><option>Moderate</option><option>Bright</option></select></label><label>Preferred atmosphere<select id="roomAtmosphere"><option>Calm</option><option>Focused</option><option>Social</option><option>Restful</option></select></label><label>Budget range<select id="roomBudget"><option>Low cost</option><option>Mid range</option><option>Flexible</option></select></label><label>Key need<input id="roomNeed" placeholder="Storage, accessibility, quiet..."></label></form><button id="saveRoomBtn" class="primary-button" style="margin-top:16px">Save room concept</button><div id="roomResult" class="room-result"></div></section>`;
-  $("saveRoomBtn").addEventListener("click",async()=>{const data={id:crypto.randomUUID(),type:$("roomType").value,size:$("roomSize").value,light:$("roomLight").value,atmosphere:$("roomAtmosphere").value,budget:$("roomBudget").value,need:$("roomNeed").value,updated:Date.now()};await saveDocument("rooms",data.id,data);state.rooms.push(data);renderRoomResult(data);toast("Room concept saved");});
+  $("saveRoomBtn").addEventListener("click",async()=>{
+    const data={id:crypto.randomUUID(),type:$("roomType").value,size:$("roomSize").value,light:$("roomLight").value,atmosphere:$("roomAtmosphere").value,budget:$("roomBudget").value,need:$("roomNeed").value,updated:Date.now()};
+    try{await saveDocument("rooms",data.id,data);state.rooms.push(data);renderRoomResult(data);toast("Room concept saved");}
+    catch(error){console.error("Could not save the room concept.",error);}
+  });
   if(state.rooms.length)renderRoomResult(state.rooms[state.rooms.length-1]);
-  function renderRoomResult(room){$("roomResult").innerHTML=`<article class="panel"><h3>${escapeHtml(room.type)} concept</h3><p><strong>Light:</strong> ${escapeHtml(room.light)}. Use glare control and one warm ambient layer. Keep any strong lighting claim separate from guaranteed physiological effects.</p><p><strong>Atmosphere:</strong> ${escapeHtml(room.atmosphere)}. Consider a clear circulation path, flexible storage, and materials that suit the existing building.</p><p><strong>Budget:</strong> ${escapeHtml(room.budget)}. Prioritize movable, repairable changes you are allowed to make.</p><div class="palette"><span style="background:#f4f0e6"></span><span style="background:#aebca8"></span><span style="background:#17382b"></span><span style="background:#b86f52"></span></div></article>`;}
+  function renderRoomResult(room){$("roomResult").innerHTML=`<article class="panel"><h3>${escapeHtml(room.type)} concept</h3><p><strong>Light:</strong> ${escapeHtml(room.light)}. Use glare control and one warm ambient layer. Keep any strong lighting claim separate from guaranteed physiological effects.</p><p><strong>Atmosphere:</strong> ${escapeHtml(room.atmosphere)}. Consider a clear circulation path, flexible storage, and materials that suit the existing building.</p><p><strong>Budget:</strong> ${escapeHtml(room.budget)}. Prioritize movable, repairable changes you are allowed to make.</p><div class="palette" aria-label="Suggested palette">${roomColors.slice(0,4).map(color=>`<span style="background:${color}"></span>`).join("")}</div></article>`;}
 }
 
 function renderGrowth() {
   routeContent.innerHTML=`${pageHeading("Personal development","My Growth","Goals and reflection are optional. Missed intentions do not need to become a measure of worth.")}<div class="toolbar"><input id="goalTitle" placeholder="A goal to work toward"><button id="addGoalBtn" class="primary-button">Add goal</button></div><section id="goalList" class="entry-list"></section><section class="panel" style="margin-top:18px"><h2>Weekly reflection</h2><p>What did you learn? What did you try? What would feel useful next week?</p><textarea id="weeklyReflection" placeholder="A short, private summary">${escapeHtml(state.profile.weeklyReflection||"")}</textarea><button id="saveWeeklyBtn" class="primary-button" style="margin-top:8px">Save reflection</button></section>`;
-  $("addGoalBtn").addEventListener("click",async()=>{const title=$("goalTitle").value.trim();if(!title)return;const goal={id:crypto.randomUUID(),title,completed:false,updated:Date.now()};await saveDocument("goals",goal.id,goal);state.goals.push(goal);renderGoals();});
-  $("saveWeeklyBtn").addEventListener("click",async()=>{state.profile.weeklyReflection=$("weeklyReflection").value;await saveDocument("profile","main",{weeklyReflection:$("weeklyReflection").value});toast("Weekly reflection saved");});renderGoals();
-  function renderGoals(){ $("goalList").innerHTML=state.goals.length?state.goals.map(g=>`<article class="intention ${g.completed?"complete":""}"><input type="checkbox" data-goal-check="${g.id}" ${g.completed?"checked":""}><label>${escapeHtml(g.title)}</label><button data-goal-delete="${g.id}" aria-label="Remove goal">×</button></article>`).join(""):`<article class="panel"><h2>No goal yet</h2><p>A goal can be learning, reading, organizing, creating, resting, or caring for something important.</p></article>`;document.querySelectorAll("[data-goal-check]").forEach(box=>box.addEventListener("change",async()=>{const g=state.goals.find(x=>x.id===box.dataset.goalCheck);g.completed=box.checked;await saveDocument("goals",g.id,g);renderGoals();}));document.querySelectorAll("[data-goal-delete]").forEach(btn=>btn.addEventListener("click",async()=>{await deleteDocument("goals",btn.dataset.goalDelete);state.goals=state.goals.filter(g=>g.id!==btn.dataset.goalDelete);renderGoals();}));}
+  const goalInput=$("goalTitle");
+  $("addGoalBtn").addEventListener("click",async()=>{
+    const title=goalInput.value.trim();
+    if(!title)return;
+    const goal={id:crypto.randomUUID(),title,completed:false,updated:Date.now()};
+    try{await saveDocument("goals",goal.id,goal);state.goals.push(goal);goalInput.value="";renderGoals();}
+    catch(error){console.error("Could not save the goal.",error);}
+  });
+  $("saveWeeklyBtn").addEventListener("click",async()=>{
+    const reflection=$("weeklyReflection").value;
+    try{
+      await saveDocument("profile","main",{weeklyReflection:reflection});
+      state.profile.weeklyReflection=reflection;
+      toast("Weekly reflection saved");
+    }catch(error){console.error("Could not save the weekly reflection.",error);}
+  });
+  renderGoals();
+  function renderGoals(){
+    $("goalList").innerHTML=state.goals.length
+      ?state.goals.map(goal=>`<article class="intention ${goal.completed?"complete":""}"><input type="checkbox" data-goal-check="${escapeHtml(goal.id)}" ${goal.completed?"checked":""}><label>${escapeHtml(goal.title)}</label><button data-goal-delete="${escapeHtml(goal.id)}" aria-label="Remove goal">×</button></article>`).join("")
+      :`<article class="panel"><h2>No goal yet</h2><p>A goal can be learning, reading, organizing, creating, resting, or caring for something important.</p></article>`;
+    document.querySelectorAll("[data-goal-check]").forEach(box=>box.addEventListener("change",async()=>{
+      const goal=state.goals.find(item=>item.id===box.dataset.goalCheck);
+      if(!goal)return;
+      const previous=goal.completed;
+      goal.completed=box.checked;
+      try{await saveDocument("goals",goal.id,goal);renderGoals();}
+      catch(error){goal.completed=previous;box.checked=previous;console.error("Could not update the goal.",error);}
+    }));
+    document.querySelectorAll("[data-goal-delete]").forEach(button=>button.addEventListener("click",async()=>{
+      try{
+        await deleteDocument("goals",button.dataset.goalDelete);
+        state.goals=state.goals.filter(goal=>goal.id!==button.dataset.goalDelete);
+        renderGoals();
+      }catch(error){toast("Could not delete the goal: "+error.message);}
+    }));
+  }
 }
 
 function renderArchive() {
@@ -2289,20 +2611,49 @@ document.querySelectorAll(".more-grid a").forEach(link=>link.addEventListener("c
 $("brandHome").addEventListener("click",()=>location.hash="home");$("mobileBrand").addEventListener("click",()=>location.hash="home");
 $("collapseBtn").addEventListener("click",()=>{$("sidebar").classList.toggle("collapsed");$("mainContent").classList.toggle("sidebar-collapsed");});
 
-onAuthStateChanged(auth,async(user)=>{
+async function restoreAuthenticatedApp(user) {
+  if(activeStateUserId!==user.uid){
+    resetUserSessionState();
+    activeStateUserId=user.uid;
+  }
   currentUser=user;
-  if(!user){$("loadingScreen").hidden=true;$("appView").hidden=true;$("authView").hidden=false;authMode("login");return;}
   $("authView").hidden=true;$("appView").hidden=true;
+  $("loadingScreen").hidden=false;
+  $("loadingMessage").textContent="Restoring your space...";
+  $("loadingError").hidden=true;
+  $("retryRestoreBtn").hidden=true;
   try {
-    await loadState();
+    await loadState(user.uid);
   } catch (error) {
-    $("loadingScreen").hidden=true;
-    toast("Could not restore your profile: " + error.message);
+    if(auth.currentUser?.uid!==user.uid)return;
+    $("loadingMessage").textContent="Your saved space could not be restored.";
+    $("loadingError").textContent=error.message;
+    $("loadingError").hidden=false;
+    $("retryRestoreBtn").hidden=false;
     return;
   }
+  if(auth.currentUser?.uid!==user.uid)return;
   const hasCompletedAssessment = state.profile.onboardingComplete === true
     || (Array.isArray(state.profile.archetypeTopThree) && state.profile.archetypeTopThree.length > 0);
   $("loadingScreen").hidden=true;$("appView").hidden=false;
   if(!hasCompletedAssessment&&(!location.hash||location.hash==="#home"))location.hash="assessment";
   navigate();
+}
+
+$("retryRestoreBtn").addEventListener("click",()=>{
+  if(auth.currentUser)restoreAuthenticatedApp(auth.currentUser);
+});
+
+onAuthStateChanged(auth,async(user)=>{
+  currentUser=user;
+  if(!user){
+    activeStateUserId=null;
+    resetUserSessionState();
+    $("loadingScreen").hidden=true;
+    $("appView").hidden=true;
+    $("authView").hidden=false;
+    authMode("login");
+    return;
+  }
+  await restoreAuthenticatedApp(user);
 });

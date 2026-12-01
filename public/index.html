@@ -3,28 +3,34 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Mawaysu | A space for becoming</title>
-  <meta name="description" content="Understand yourself, explore the world, reflect privately, learn, create, and organize daily life." />
-  <meta name="theme-color" content="#17382b" />
+  <title>Mawaysu | To know you, Be you.</title>
+  <meta name="description" content="To know you, Be you. Reflect, learn, create, and explore your world at your own pace with Mawaysu." />
+  <meta name="theme-color" content="#260018" />
   <link rel="icon" type="image/png" href="logo.png" />
   <link rel="manifest" href="manifest.json" />
   <link rel="preconnect" href="https://www.gstatic.com" />
   <link rel="stylesheet" href="app.css" />
 </head>
-<body>
+<body class="dark">
   <div id="loadingScreen" class="loading-screen" role="status" aria-live="polite">
     <img src="logo.png" alt="" />
-    <p>Restoring your space...</p>
+    <p id="loadingMessage">Restoring your space...</p>
+    <p id="loadingError" class="form-error" role="alert" hidden></p>
+    <button id="retryRestoreBtn" class="secondary-button" type="button" hidden>Try again</button>
   </div>
   <div id="authView" class="auth-view" hidden>
     <main class="auth-layout">
       <section class="auth-story">
         <img src="logo.png" alt="Mawaysu" />
-        <p class="eyebrow">A space for becoming</p>
+        <p class="eyebrow">To know you, Be you.</p>
         <h1>Know yourself.<br />Understand your world.</h1>
         <p>Reflection, learning, creativity, and everyday growth—at your own pace.</p>
       </section>
       <section class="auth-card" aria-labelledby="authTitle">
+        <div class="auth-mobile-brand" aria-label="Mawaysu">
+          <img src="logo.png" alt="" />
+          <span><strong>Mawaysu</strong><small>To know you, Be you.</small></span>
+        </div>
         <div id="authForms">
           <div id="loginForm" class="auth-form">
             <p class="eyebrow">Welcome back</p>
@@ -106,6 +112,19 @@
         <a href="#spaces"><b>06 · Spaces</b><small>Room planning and environmental design</small></a>
         <a href="#growth"><b>07 · My Growth</b><small>Goals, intentions and routines</small></a>
         <a href="#archive"><b>08 · My Archive</b><small>Memories, ideas and collections</small></a>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="deleteAccountReauthDialog" aria-labelledby="deleteAccountReauthTitle">
+    <form id="deleteAccountReauthForm" class="editor">
+      <h2 id="deleteAccountReauthTitle">Verify your identity</h2>
+      <p>Enter your password to continue. Your account data will not be removed unless verification succeeds.</p>
+      <label for="deleteAccountPassword">Password</label>
+      <input id="deleteAccountPassword" type="password" autocomplete="current-password" required />
+      <p id="deleteAccountReauthError" class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="cancelDeleteAccountReauth" class="secondary-button" type="button">Cancel</button>
+        <button id="confirmDeleteAccountReauth" class="danger-button" type="submit">Verify and continue</button>
       </div>
     </form>
   </dialog>
