@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "mawaesu-toknowyou"
+  },
+  "targets": {
+    "mawaesu-toknowyou": {
+      "hosting": {
+        "mawaysu": [
+          "mawaysu"
+        ]
+      }
+    }
+  }
+}

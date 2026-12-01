@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://mawaesu-toknowyou.web.app/sitemap.xml
+Sitemap: https://mawaysu.web.app/sitemap.xml

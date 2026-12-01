@@ -398,7 +398,7 @@ function renderHome() {
     </section>
     <section class="panel community-feed" aria-labelledby="communityNotesTitle">
       <p class="eyebrow">A shared space</p><h2 id="communityNotesTitle">Public notes</h2>
-      <p>Share a note or a poll with the signed-in MAWAESU community. Do not include private or sensitive information.</p>
+      <p>Share a note or a poll with the signed-in Mawaysu community. Do not include private or sensitive information.</p>
       <form id="communityNoteForm" class="community-composer">
         <label for="communityNoteTitle">Title <span class="field-note">(optional)</span></label>
         <input id="communityNoteTitle" type="text" maxlength="120" placeholder="Give your note a title">
@@ -415,7 +415,7 @@ function renderHome() {
           <button id="addPollOptionBtn" class="text-button" type="button">Add another choice</button>
         </details>
         <p id="communityNoteError" class="form-error" role="alert"></p>
-        <div class="community-composer-actions"><span class="field-note">Public to signed-in MAWAESU members</span><button id="publishCommunityNoteBtn" class="primary-button" type="submit">Publish note</button></div>
+        <div class="community-composer-actions"><span class="field-note">Public to signed-in Mawaysu members</span><button id="publishCommunityNoteBtn" class="primary-button" type="submit">Publish note</button></div>
       </form>
       <div id="communityNotesStatus" class="field-note" role="status" aria-live="polite"></div>
       <div id="communityNotesList" class="community-notes-list"></div>
@@ -445,7 +445,7 @@ function bindHomeActions(affirmation,category) {
   $("reflectionInput")?.addEventListener("change",async()=>{const key="reflection_"+localDateKey();state.profile[key]=$("reflectionInput").value;await saveDocument("profile","main",{[key]:$("reflectionInput").value});toast("Private reflection saved");});
   document.querySelector("[data-action='save-affirmation']")?.addEventListener("click",async()=>{const item={id:crypto.randomUUID(),text:affirmation,category,date:localDateKey(),savedAt:Date.now()};await saveDocument("archive",item.id,item);state.archive.unshift(item);toast("Affirmation saved");});
   document.querySelector("[data-action='copy-affirmation']")?.addEventListener("click",async()=>{await navigator.clipboard.writeText(affirmation);toast("Affirmation copied");});
-  document.querySelector("[data-action='share-affirmation']")?.addEventListener("click",async()=>{if(navigator.share){await navigator.share({title:"MAWAESU affirmation",text:affirmation});}else{await navigator.clipboard.writeText(affirmation);toast("Sharing is unavailable; affirmation copied");}});
+  document.querySelector("[data-action='share-affirmation']")?.addEventListener("click",async()=>{if(navigator.share){await navigator.share({title:"Mawaysu affirmation",text:affirmation});}else{await navigator.clipboard.writeText(affirmation);toast("Sharing is unavailable; affirmation copied");}});
   document.querySelectorAll("[data-route-action]").forEach(button=>button.addEventListener("click",()=>location.hash=button.dataset.routeAction));
 }
 
@@ -494,7 +494,7 @@ async function publishCommunityNote(event) {
   button.disabled = true;
   try {
     const noteRef = doc(collection(db, "publicNotes"));
-    const displayName = state.profile.displayName || currentUser.displayName || currentUser.email?.split("@")[0] || "MAWAESU member";
+    const displayName = state.profile.displayName || currentUser.displayName || currentUser.email?.split("@")[0] || "Mawaysu member";
     const note = {
       authorId: currentUser.uid,
       displayName,
@@ -541,7 +541,7 @@ async function decorateCommunityNote(snapshot) {
     const profileSnapshot = await getDoc(doc(db,"publicProfiles",authorId));
     if (profileSnapshot.exists()) publicProfile = profileSnapshot.data();
   }
-  const displayName = data.displayName || publicProfile.displayName || "MAWAESU member";
+  const displayName = data.displayName || publicProfile.displayName || "Mawaysu member";
   const note = {
     ...data,
     id:snapshot.id,
@@ -626,7 +626,7 @@ function renderCommunityNotes() {
   const list = $("communityNotesList") || $("profileCommunityNotesList");
   if (!list) return;
   list.innerHTML = communityNotes.map(note => {
-    const identity = note.username ? `@${escapeHtml(note.username)}` : escapeHtml(note.displayName || "MAWAESU member");
+    const identity = note.username ? `@${escapeHtml(note.username)}` : escapeHtml(note.displayName || "Mawaysu member");
     const initial = escapeHtml((note.displayName || "M").trim()[0]?.toUpperCase() || "M");
     const poll = note.kind === "poll" && note.poll?.options?.length ? `
       <section class="community-poll" aria-label="Poll">
@@ -643,7 +643,7 @@ function renderCommunityNotes() {
       </section>` : "";
     const comments = note.commentsExpanded ? `
       <section class="community-comments" aria-label="Comments">
-        ${note.commentsLoading ? `<p class="field-note">Loading comments…</p>` : note.commentsError ? `<p class="form-error">${escapeHtml(note.commentsError)}</p>` : note.comments.length ? note.comments.map(comment => `<article class="community-comment"><strong>${escapeHtml(comment.username ? `@${comment.username}` : comment.displayName || "MAWAESU member")}</strong><p>${escapeHtml(comment.text)}</p><time>${communityNoteDate(comment.createdAt)}</time></article>`).join("") : `<p class="field-note">No comments yet.</p>`}
+        ${note.commentsLoading ? `<p class="field-note">Loading comments…</p>` : note.commentsError ? `<p class="form-error">${escapeHtml(note.commentsError)}</p>` : note.comments.length ? note.comments.map(comment => `<article class="community-comment"><strong>${escapeHtml(comment.username ? `@${comment.username}` : comment.displayName || "Mawaysu member")}</strong><p>${escapeHtml(comment.text)}</p><time>${communityNoteDate(comment.createdAt)}</time></article>`).join("") : `<p class="field-note">No comments yet.</p>`}
         <form class="community-comment-form" data-community-comment-form="${note.id}">
           <label class="sr-only" for="comment-${note.id}">Write a comment</label>
           <input id="comment-${note.id}" name="comment" type="text" maxlength="500" placeholder="Write a comment…" required>
@@ -651,7 +651,7 @@ function renderCommunityNotes() {
         </form>
       </section>` : "";
     return `<article class="community-note-card" data-community-note="${note.id}">
-      <header class="community-note-header"><span class="community-note-avatar" aria-hidden="true">${initial}</span><div><strong>${escapeHtml(note.displayName || "MAWAESU member")}</strong><p>${identity}</p></div><time>${communityNoteDate(note.createdAt)}</time></header>
+      <header class="community-note-header"><span class="community-note-avatar" aria-hidden="true">${initial}</span><div><strong>${escapeHtml(note.displayName || "Mawaysu member")}</strong><p>${identity}</p></div><time>${communityNoteDate(note.createdAt)}</time></header>
       ${note.title ? `<h3 class="community-note-title">${escapeHtml(note.title)}</h3>` : ""}
       ${note.body ? `<p class="community-note-body">${escapeHtml(note.body)}</p>` : ""}
       ${poll}
@@ -785,7 +785,7 @@ async function toggleCommunitySave(noteId) {
       await deleteDocument("archive", archiveId);
       state.archive = state.archive.filter(item => item.id !== archiveId);
     } else {
-      const saved = { id:archiveId, kind:"community-note", sourceNoteId:note.id, title:note.title || `Note by ${note.displayName || "MAWAESU member"}`, body:note.body, poll:note.poll || null, savedAt:Date.now() };
+      const saved = { id:archiveId, kind:"community-note", sourceNoteId:note.id, title:note.title || `Note by ${note.displayName || "Mawaysu member"}`, body:note.body, poll:note.poll || null, savedAt:Date.now() };
       await saveDocument("archive", archiveId, saved);
       state.archive.unshift(saved);
     }
@@ -848,7 +848,7 @@ async function loadCommunityNoteComments(note) {
       return {
         id:item.id,
         ...data,
-        displayName:data.displayName || profile.displayName || "MAWAESU member",
+        displayName:data.displayName || profile.displayName || "Mawaysu member",
         username:data.username || profile.handle || "",
         text:data.text || data.comment || data.body || ""
       };
@@ -875,7 +875,7 @@ async function submitCommunityComment(event) {
     const commentRef = doc(collection(db, "publicNotes", noteId, "comments"));
     await setDoc(commentRef, {
       authorId:currentUser.uid,
-      displayName:state.profile.displayName || currentUser.displayName || currentUser.email?.split("@")[0] || "MAWAESU member",
+      displayName:state.profile.displayName || currentUser.displayName || currentUser.email?.split("@")[0] || "Mawaysu member",
       username:state.profile.publicHandle || "",
       text,
       createdAt:serverTimestamp()
@@ -922,13 +922,13 @@ function renderDiscover() {
   routeContent.innerHTML = `${pageHeading("Understand yourself","Discover","Explore patterns, preferences, and possibilities without treating a result as a fixed identity.")}
     <section class="feature-grid">
       <a class="feature-card primary" href="#profile"><p class="eyebrow">Your saved results</p><h2>My Profile</h2><p>Return to your archetype, colour palette, room analysis, and profile details.</p></a>
-      <a class="feature-card primary" href="#assessment"><p class="eyebrow">45-question reflection</p><h2>Personality assessment</h2><p>Use the existing MAWAESU interpretive framework. Results describe tendencies, not diagnoses or permanent identities.</p></a>
+      <a class="feature-card primary" href="#assessment"><p class="eyebrow">45-question reflection</p><h2>Personality assessment</h2><p>Use the existing Mawaysu interpretive framework. Results describe tendencies, not diagnoses or permanent identities.</p></a>
       <article class="feature-card"><p class="eyebrow">Emotional literacy</p><h2>Name what is present</h2><p>Identify emotions, needs, boundaries, and supportive next steps with reflective prompts.</p></article>
       <article class="feature-card"><p class="eyebrow">Color</p><h2>Explore palettes</h2><p>See subjective and design-oriented combinations. Color preferences are personal; color does not guarantee an emotional response.</p></article>
     </section>
     <section class="grid-two" style="margin-top:18px">
       <article class="panel"><h2>Interest Map</h2><p>Choose and connect your interests.</p><div id="interestMap" class="tag-list"></div></article>
-      <article class="panel"><h2>How to read a result</h2><p>MAWAESU’s assessment is an original interpretive activity, not a clinical psychological test. Revisit it after experiences change; do not use it to label yourself or others.</p></article>
+      <article class="panel"><h2>How to read a result</h2><p>Mawaysu’s assessment is an original interpretive activity, not a clinical psychological test. Revisit it after experiences change; do not use it to label yourself or others.</p></article>
     </section>`;
   const interests=["Psychology","Architecture","Literature","History","Philosophy","Science","Art","Sociology"];
   $("interestMap").innerHTML=interests.map(x=>`<button data-interest="${x}" class="${(state.profile.interests||[]).includes(x)? "selected":""}">${x}</button>`).join("");
@@ -966,12 +966,12 @@ function socialProfile(profile) {
   return { uid: profile.uid, handle: profile.handle, displayName: profile.displayName, bio: profile.bio || "" };
 }
 async function renderConnections() {
-  routeContent.innerHTML = `${pageHeading("A thoughtful social space","Connections","Find people by matching usernames, accept connections by choice, and share curated affirmations. MAWAESU has no private messaging.")}`
+  routeContent.innerHTML = `${pageHeading("A thoughtful social space","Connections","Find people by matching usernames, accept connections by choice, and share curated affirmations. Mawaysu has no private messaging.")}`
     + `<section class="panel connection-search"><h2>Find a person</h2><p>Type at least two characters to see public username matches and close spelling suggestions. Choose a result or search the exact handle. Their email, journal, assessment, and private information are never shown.</p><form id="connectionSearchForm" class="toolbar"><input id="connectionHandleInput" type="text" maxlength="20" placeholder="Type a username" aria-label="Username to find" autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-controls="connectionHandleSuggestions"><button class="primary-button" type="submit">Find</button></form><div id="connectionHandleSuggestions" class="connection-handle-suggestions" role="listbox" aria-label="Matching usernames" hidden></div><div id="connectionSearchResult" aria-live="polite"></div></section>`
     + `<section class="panel connection-search"><h2>Your public profile</h2><p>Only your display name and optional bio are shared when someone looks up your exact handle. You can edit these in Profile &amp; settings.</p><p id="myPublicHandle" class="field-note"></p></section>`
     + `<section class="social-grid"><article class="panel"><h2>Connection requests</h2><div id="connectionRequestsList"></div></article><article class="panel"><h2>Your connections</h2><div id="connectionsList"></div></article></section>`
     + `<section class="panel social-sharing"><p class="eyebrow">Affirmation sharing</p><h2>Share today's affirmation</h2><p>Only this curated daily affirmation can be sent to a connection. There is no custom-message field.</p><blockquote id="dailySocialAffirmation" class="inbox-affirmation"></blockquote><div id="affirmationInbox"></div></section>`
-    + `<section class="panel"><p class="eyebrow">Publish</p><h2>Community affirmations</h2><p>Publish today's curated affirmation to the MAWAESU community. No personal text is included; your latest publication replaces your previous one.</p><button id="publishAffirmationBtn" class="primary-button">Publish today's affirmation</button><div id="communityAffirmations" class="community-list"></div></section>`;
+    + `<section class="panel"><p class="eyebrow">Publish</p><h2>Community affirmations</h2><p>Publish today's curated affirmation to the Mawaysu community. No personal text is included; your latest publication replaces your previous one.</p><button id="publishAffirmationBtn" class="primary-button">Publish today's affirmation</button><div id="communityAffirmations" class="community-list"></div></section>`;
 
   const dailyAffirmation = todayAffirmation();
   $("dailySocialAffirmation").textContent = `“${dailyAffirmation.text}”`;
@@ -1146,7 +1146,7 @@ async function sendConnectionRequest(profile) {
   const sender = {
     uid: currentUser.uid,
     handle: state.profile.publicHandle,
-    displayName: state.profile.displayName || currentUser.displayName || "MAWAESU member",
+    displayName: state.profile.displayName || currentUser.displayName || "Mawaysu member",
     bio: state.profile.publicBio || ""
   };
   const recipient = socialProfile(profile);
@@ -1211,7 +1211,7 @@ function renderConnectionList(connections) {
   $("connectionsList").innerHTML = connections.length
     ? connections.map(connection=>{
       const friend = connection.memberProfiles.find(profile=>profile.uid!==currentUser.uid);
-      return `<article class="social-item"><h3>${escapeHtml(friend?.displayName||"MAWAESU member")}</h3><p>@${escapeHtml(friend?.handle||"")}</p>${friend?.bio?`<p>${escapeHtml(friend.bio)}</p>`:""}<div class="social-actions"><button class="secondary-button" data-send-affirmation="${escapeHtml(friend?.uid||"")}" data-connection-id="${connection.id}">Send today's affirmation</button><button class="text-button" data-remove-connection="${connection.id}" data-request-id="${connection.requestId}">Remove connection</button></div></article>`;
+      return `<article class="social-item"><h3>${escapeHtml(friend?.displayName||"Mawaysu member")}</h3><p>@${escapeHtml(friend?.handle||"")}</p>${friend?.bio?`<p>${escapeHtml(friend.bio)}</p>`:""}<div class="social-actions"><button class="secondary-button" data-send-affirmation="${escapeHtml(friend?.uid||"")}" data-connection-id="${connection.id}">Send today's affirmation</button><button class="text-button" data-remove-connection="${connection.id}" data-request-id="${connection.requestId}">Remove connection</button></div></article>`;
     }).join("")
     : `<p class="field-note">Accepted connections will appear here. You can share only curated affirmations with them.</p>`;
   document.querySelectorAll("[data-send-affirmation]").forEach(button=>button.addEventListener("click",()=>sendAffirmation(button.dataset.connectionId,button.dataset.sendAffirmation)));
@@ -1266,7 +1266,7 @@ function renderCommunityAffirmations(publications) {
   $("communityAffirmations").innerHTML = publications.length
     ? publications.map(item=>{
       const affirmation = socialAffirmations.find(value=>value.id===item.affirmationId);
-      return affirmation?`<article class="community-item"><p class="eyebrow">@${escapeHtml(item.username||"member")} · ${escapeHtml(item.displayName||"MAWAESU member")}</p><blockquote>“${escapeHtml(affirmation.text)}”</blockquote>${item.authorId===currentUser.uid?`<button class="text-button" data-delete-publication="${item.id}">Remove my publication</button>`:""}</article>`:"";
+      return affirmation?`<article class="community-item"><p class="eyebrow">@${escapeHtml(item.username||"member")} · ${escapeHtml(item.displayName||"Mawaysu member")}</p><blockquote>“${escapeHtml(affirmation.text)}”</blockquote>${item.authorId===currentUser.uid?`<button class="text-button" data-delete-publication="${item.id}">Remove my publication</button>`:""}</article>`:"";
     }).join("")
     : `<p class="field-note">No affirmations have been published yet.</p>`;
   document.querySelectorAll("[data-delete-publication]").forEach(button=>button.addEventListener("click",async()=>{
@@ -1285,7 +1285,7 @@ async function publishAffirmation() {
     await setDoc(doc(db,"publicAffirmations",currentUser.uid),{
       authorId:currentUser.uid,
       username:state.profile.publicHandle,
-      displayName:state.profile.displayName||currentUser.displayName||"MAWAESU member",
+      displayName:state.profile.displayName||currentUser.displayName||"Mawaysu member",
       affirmationId:affirmation.id,
       updatedAt:serverTimestamp()
     });
@@ -1418,12 +1418,12 @@ function renderArchetypeResult() {
       <section class="archetype-share-section panel">
         <div><p class="eyebrow">Keep or share your reflection</p><h2>Your archetype share card</h2><p>Create a card with your archetype and mantra. Sharing is optional; the card does not include your answers or account details.</p></div>
         <article class="archetype-share-card" id="archetypeShareCard" style="--archetype-a:${colors[0]};--archetype-b:${colors[1]};--archetype-c:${colors[2]};--archetype-d:${colors[3]};--archetype-e:${colors[4]}" aria-label="Preview of your archetype share card">
-          <div class="share-card-brand"><span class="share-card-mark">M</span><span>MAWAESU</span><small>KNOW YOURSELF</small></div>
+          <div class="share-card-brand"><span class="share-card-mark">M</span><span>Mawaysu</span><small>KNOW YOURSELF</small></div>
           <div class="share-card-orb" aria-hidden="true">${escapeHtml(symbol)}</div>
           <p class="share-card-label">MY REFLECTION</p><h3>${escapeHtml(archetype.name)}</h3>
           ${mantra?`<blockquote>“${escapeHtml(mantra)}”</blockquote>`:""}
           <div class="share-card-colors" aria-label="Palette">${colors.map(color=>`<span style="--swatch-color:${color}"></span>`).join("")}</div>
-          <small class="share-card-footer">A starting point for reflection · mawaesu</small>
+          <small class="share-card-footer">A starting point for reflection · mawaysu.web.app</small>
         </article>
         <div class="share-card-actions"><button id="downloadArchetypeCardBtn" class="secondary-button" type="button">Download share card</button><button id="shareArchetypeCardBtn" class="primary-button" type="button">Share reflection</button></div>
       </section>
@@ -1726,7 +1726,7 @@ function createArchetypeShareCardBlob(archetype,mantra,colors) {
   context.fillStyle=background;context.fillRect(0,0,1080,1350);
   context.fillStyle="#ffffff0c";context.beginPath();context.arc(890,205,265,0,Math.PI*2);context.fill();
   context.fillStyle="#ffffff0a";context.beginPath();context.arc(140,1130,330,0,Math.PI*2);context.fill();
-  context.fillStyle="#f3d37e";context.font="700 30px Segoe UI, sans-serif";context.fillText("MAWAESU",92,112);
+  context.fillStyle="#f3d37e";context.font="700 30px Segoe UI, sans-serif";context.fillText("Mawaysu",92,112);
   context.fillStyle="#f5eee4a8";context.font="500 18px Segoe UI, sans-serif";context.fillText("KNOW YOURSELF · UNDERSTAND YOUR WORLD",92,151);
   const centerX=540,centerY=365;
   for(let i=0;i<5;i++){
@@ -1752,7 +1752,7 @@ function createArchetypeShareCardBlob(archetype,mantra,colors) {
     context.fillStyle=color;roundCanvasRect(context,x,swatchY,swatchWidth,54,18);context.fill();
   });
   context.fillStyle="#f5eee4b8";context.font="500 19px Segoe UI, sans-serif";context.fillText("A starting point for reflection · not a label or diagnosis",92,1240);
-  context.fillStyle="#f3d37e";context.font="700 19px Segoe UI, sans-serif";context.fillText("MAWAESU  ·  mawaesu-toknowyou.web.app",92,1296);
+  context.fillStyle="#f3d37e";context.font="700 19px Segoe UI, sans-serif";context.fillText("Mawaysu  ·  mawaysu.web.app",92,1296);
   return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error("Your browser could not create the share-card image.")),"image/png"));
 }
 
@@ -1779,7 +1779,7 @@ async function downloadArchetypeShareCard(archetype,mantra,colors) {
     const url=URL.createObjectURL(blob);
     const link=document.createElement("a");
     link.href=url;
-    link.download=`mawaesu-${archetype.name.normalize("NFKD").replace(/[^\w-]+/g,"-").replace(/^-|-$/g,"").toLowerCase()||"archetype"}-reflection.png`;
+    link.download=`mawaysu-${archetype.name.normalize("NFKD").replace(/[^\w-]+/g,"-").replace(/^-|-$/g,"").toLowerCase()||"archetype"}-reflection.png`;
     document.body.append(link);link.click();link.remove();
     window.setTimeout(()=>URL.revokeObjectURL(url),1000);
     toast("Archetype share card downloaded");
@@ -1789,14 +1789,14 @@ async function downloadArchetypeShareCard(archetype,mantra,colors) {
 async function shareArchetypeShareCard(archetype,mantra,colors) {
   try{
     const blob=await createArchetypeShareCardBlob(archetype,mantra,colors);
-    const file=new File([blob],"mawaesu-archetype.png",{type:"image/png"});
+    const file=new File([blob],"mawaysu-archetype.png",{type:"image/png"});
     const shareText=`${archetype.name}${mantra?` — “${mantra}”`:""} · A reflection, not a label.`;
     if(navigator.share&&navigator.canShare?.({files:[file]})){
-      await navigator.share({files:[file],title:"My MAWAESU archetype reflection",text:shareText});
+      await navigator.share({files:[file],title:"My Mawaysu archetype reflection",text:shareText});
       return;
     }
     if(navigator.share){
-      await navigator.share({title:"My MAWAESU archetype reflection",text:shareText,url:`${location.origin}${location.pathname}#archetype`});
+      await navigator.share({title:"My Mawaysu archetype reflection",text:shareText,url:`https://mawaysu.web.app${location.pathname}#archetype`});
       return;
     }
     await downloadArchetypeShareCard(archetype,mantra,colors);
@@ -1837,7 +1837,7 @@ function renderProfile() {
     ? "I can make my environment support the way I want to feel. I will offer myself the understanding I deserve."
     : dailyAffirmation;
   const affirmationFor=archetype?.name||affirmationCategory;
-  routeContent.innerHTML = `<a class="profile-brand" href="#home"><img src="logo.png" alt=""><span>MAWAESU</span></a>
+  routeContent.innerHTML = `<a class="profile-brand" href="#home"><img src="logo.png" alt=""><span>Mawaysu</span></a>
     <header class="profile-page-heading"><h1>Your Profile</h1></header>
     <section class="profile-layout profile-video-layout">
       <article class="profile-editor panel">
@@ -1876,7 +1876,7 @@ function renderProfile() {
           <div id="profileCommunityNotesList" class="community-notes-list"></div>
         </article>
         <article class="profile-result-card profile-tools-card">
-          <h2>Your MAWAESU tools</h2>
+          <h2>Your Mawaysu tools</h2>
           <div class="profile-tool-links">
             <a class="primary-button" href="#assessment">Take the quiz</a>
             <a class="secondary-button" href="${appAnalysisRoute("resultPage")}">View your results</a>
@@ -2073,7 +2073,7 @@ async function exportUserData() {
     };
     const blob=new Blob([JSON.stringify(downloadable,null,2)],{type:"application/json"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="mawaesu-data.json";link.click();URL.revokeObjectURL(url);
+    link.href=url;link.download="mawaysu-data.json";link.click();URL.revokeObjectURL(url);
   } catch(error) {
     toast("Could not export your data: " + error.message);
   }
@@ -2081,7 +2081,7 @@ async function exportUserData() {
 
 async function requestAccountChange(type) {
   const action=type==="deactivation"?"deactivation":"account deletion";
-  if(!confirm(`Submit a request for ${action}? Your account will remain active until a MAWAESU administrator processes the request.`))return;
+  if(!confirm(`Submit a request for ${action}? Your account will remain active until a Mawaysu administrator processes the request.`))return;
   try{
     await setDoc(doc(db,"users",currentUser.uid,"accountRequests",type),{
       type,status:"requested",requestedAt:serverTimestamp()
@@ -2109,7 +2109,7 @@ async function deleteAssessmentResults() {
 }
 
 async function deleteAccount() {
-  if(!confirm("Delete your MAWAESU account? This cannot be undone."))return;
+  if(!confirm("Delete your Mawaysu account? This cannot be undone."))return;
   try{
     await deleteOwnCommunityData();
     const accountRequests=await getDocs(collection(db,"users",currentUser.uid,"accountRequests"));

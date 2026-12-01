@@ -1,6 +1,6 @@
 ---
 name: deployer
-description: "Use when: deploying the MAWAESU web app, running Git commands, fixing repository remote URLs, merging branches, and executing terminal scripts."
+description: "Use when: deploying the Mawaysu web app, running Git commands, fixing repository remote URLs, merging branches, and executing terminal scripts."
 tools:
   terminal:
     enabled: true
