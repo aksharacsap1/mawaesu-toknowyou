@@ -9,6 +9,12 @@ import {
   serverTimestamp, query, where, writeBatch, orderBy, limit, startAfter,
   collectionGroup, runTransaction, getCountFromServer
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
+import {
+  getArchitecturalIdentity, getArchitecturalIdentities, getColourStory, describeColorRelationships,
+  analyzePalette, createTimeOfDayPalette, analyzeSpatialHarmony,
+  parseHexColor, rgbToHsl, hslToHex,
+  availableTimeOfDayPalettes
+} from "./design-intelligence.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyA6pnGyG_S5WLz5JNW4hDcgAVto6YtdRWo",
@@ -1700,6 +1706,26 @@ function renderColorAnalysisPage() {
   const palette=savedColorProfiles.find(item=>Number.isFinite(score)&&score>=item.range[0]&&score<=item.range[1]);
   const archetype=state.profile.archetypeTopThree?.[0];
   if(!palette){routeContent.innerHTML=`${pageHeading("Colour psychology","Colour Analysis","Explore a personal design palette. Colour preferences and associations vary with culture, context, lighting, and individual experience.")}<section class="analysis-empty panel"><p>Take the reflection quiz first to create your palette.</p><a class="primary-button" href="#assessment">Take the quiz</a></section>`;return;}
+  const paletteColors=[...palette.core,...palette.support];
+  const colorDNA=analyzePalette(paletteColors);
+  const designIdentity=getArchitecturalIdentity(archetype?.name);
+  const colourStory=getColourStory(archetype?.name);
+  const galaxyMarkup=paletteColors.map((color,index)=>{
+    const hue=rgbToHsl(parseHexColor(color)).hue;
+    const angle=(hue-90+index*17)*Math.PI/180;
+    const radius=index<5?130:184;
+    const x=250+Math.cos(angle)*radius,y=250+Math.sin(angle)*radius;
+    return `<button type="button" class="galaxy-colour ${index<5?"primary-planet":"support-satellite"}" data-galaxy-color="${color}" data-galaxy-index="${index}" style="--planet-color:${color};--planet-x:${x/5}%;--planet-y:${y/5}%" aria-label="${index<5?"Core colour":"Supporting colour"} ${index%5+1}, ${color}"></button>`;
+  }).join("");
+  const compatibilitySources=[
+    {title:`Current palette · ${palette.title}`,colors:paletteColors},
+    ...state.archive
+      .filter(item=>Array.isArray(item.colors)&&item.colors.length>=3&&item.colors.every(color=>parseHexColor(color)))
+      .map(item=>({title:`${item.title||"Saved palette"} · ${item.kind||"archive"}`,colors:item.colors})),
+    ...state.rooms
+      .filter(item=>Array.isArray(item.colors)&&item.colors.length>=3&&item.colors.every(color=>parseHexColor(color)))
+      .map(item=>({title:`${item.title||item.type||"Room palette"} · room`,colors:item.colors}))
+  ];
   routeContent.innerHTML=`${pageHeading("Colour psychology","Colour Analysis","A palette inspired by your reflection. Use these colours as creative prompts—not as guaranteed mood or health effects.")}
     <section class="color-analysis-experience">
       <article class="color-analysis-hero panel" style="--palette-a:${palette.core[0]};--palette-b:${palette.core[1]};--palette-c:${palette.core[2]};--palette-d:${palette.core[3]};--palette-e:${palette.core[4]}">
@@ -1714,6 +1740,60 @@ function renderColorAnalysisPage() {
         <div class="analysis-section-heading"><div><p class="eyebrow">The accents</p><h2 id="supportPaletteHeading">Supporting colours</h2><p>Use these as small accents, contrasts, or alternatives to suit your own taste.</p></div></div>
         ${renderAnalysisSwatches(palette.support,"Supporting")}
       </section>
+      <details class="colour-intelligence panel">
+        <summary><span><p class="eyebrow">Measured colour relationships</p><strong>Colour DNA</strong></span><span class="field-note">Calculated from all ten HEX values</span></summary>
+        <p>These are mathematical properties of this palette, not claims about personality or emotional state.</p>
+        <div class="colour-dna-metrics"><article><strong>${Math.round(colorDNA.averageLightness*100)}%</strong><span>mean lightness</span></article><article><strong>${Math.round(colorDNA.averageSaturation*100)}%</strong><span>mean saturation</span></article><article><strong>${colorDNA.warm} warm · ${colorDNA.cool} cool · ${colorDNA.neutral} neutral · ${colorDNA.other} other</strong><span>hue-family counts</span></article><article><strong>${Math.round(colorDNA.hueSpread)}°</strong><span>hue spread</span></article><article><strong>${colorDNA.contrastRange.min.toFixed(2)}–${colorDNA.contrastRange.max.toFixed(2)}:1</strong><span>pair contrast range</span></article><article><strong>${colorDNA.harmony.analogousPairs} analogous · ${colorDNA.harmony.complementaryPairs} complementary · ${colorDNA.harmony.triadicTriples} triadic</strong><span>calculated hue relationships</span></article></div>
+        <div class="colour-family-bars">${Object.entries(colorDNA.families).map(([family,count])=>`<div><span>${escapeHtml(family)}</span><meter min="0" max="${paletteColors.length}" value="${count}" aria-label="${escapeHtml(family)}: ${count} colours"></meter><strong>${count}</strong></div>`).join("")}</div>
+        <div class="colour-dna-swatches">${colorDNA.colors.map((item,index)=>`<button type="button" data-galaxy-color="${item.hex}" aria-label="Explore ${item.family} ${item.hex}"><i style="--swatch-color:${item.hex}"></i><span>${index<5?"Core":"Support"} · ${item.family}</span><small>${item.hex}</small></button>`).join("")}</div>
+      </details>
+      <details class="colour-intelligence panel">
+        <summary><span><p class="eyebrow">A generative visualization</p><strong>Colour Galaxy</strong></span><span class="field-note">The five core colours orbit with five supporting tones</span></summary>
+        <p>Planet positions are generated from each colour's calculated hue. This is a visual exploration, not a scientific model.</p>
+        <div class="colour-galaxy" role="group" aria-label="Interactive palette constellation">${galaxyMarkup}<div class="galaxy-core" aria-hidden="true">MAWAESU</div></div>
+        <div id="galaxyColourDetail" class="galaxy-colour-detail" aria-live="polite">Choose a colour to see its HEX value and calculated family.</div>
+      </details>
+      <details class="colour-intelligence panel">
+        <summary><span><p class="eyebrow">Editorial palette narrative</p><strong>Colour Story · ${escapeHtml(palette.title)}</strong></span><span class="field-note">Original palette name retained</span></summary>
+        <h3>${escapeHtml(colourStory?.title||palette.title)}</h3><p>${escapeHtml(palette.note)}</p><p>${escapeHtml(colourStory?.description||designIdentity?.philosophy||"Explore these colours as a flexible visual language; your preferences and context lead.")}</p>
+        <div class="colour-story-ribbon" aria-label="Palette visual direction" style="background:linear-gradient(110deg,${palette.core[0]},${palette.core[2]},${palette.support[0]})">${paletteColors.map(color=>`<span style="--swatch-color:${color}"></span>`).join("")}</div>
+        <p><strong>Material vocabulary:</strong> ${escapeHtml((designIdentity?.materials||["paint","textile","wood","ceramic"]).join(" · "))}</p>
+        <p><strong>Texture vocabulary:</strong> ${escapeHtml((colourStory?.textures||["matte","woven","natural grain"]).join(" · "))}</p>
+        <p><strong>Visual direction:</strong> ${escapeHtml(colourStory?.strategy||designIdentity?.language||"Use the core colours as a base and supporting colours as replaceable accents.")}</p>
+      </details>
+      <details class="colour-intelligence panel">
+        <summary><span><p class="eyebrow">Colour in physical context</p><strong>Material Alchemy</strong></span><span class="field-note">Same HEX, different surface and light</span></summary>
+        <label for="materialAlchemyColor">Choose a palette colour<select id="materialAlchemyColor">${paletteColors.map((color,index)=>`<option value="${color}">${index<5?"Core":"Supporting"} ${index%5+1} · ${color.toUpperCase()}</option>`).join("")}</select></label>
+        <div class="material-alchemy-controls"><label for="materialAlchemyFinish">Finish<select id="materialAlchemyFinish"><option value="matte">Matte</option><option value="satin">Satin</option><option value="gloss">Gloss</option><option value="textured">Textured</option></select></label><label for="materialAlchemyLight">Viewing light<select id="materialAlchemyLight"><option value="daylight">Neutral daylight</option><option value="warm">Warm indoor light</option><option value="cool">Cool indoor light</option></select></label></div>
+        <div id="materialAlchemyBoard" class="material-alchemy-board"></div><p id="materialAlchemyExplanation" class="field-note" aria-live="polite"></p><p class="field-note">Surface texture, sheen, substrate, surrounding colours, and illumination all change perceived appearance. Samples in the intended room are more reliable than an on-screen preview.</p>
+      </details>
+      <details class="colour-intelligence panel">
+        <summary><span><p class="eyebrow">Five calculated variations</p><strong>Colour Time Machine</strong></span><span class="field-note">Original palette stays unchanged</span></summary>
+        <div class="time-machine-grid">${availableTimeOfDayPalettes.map(period=>{
+          const variation=createTimeOfDayPalette(paletteColors,period);
+          return `<article class="time-machine-period"><h3>${escapeHtml(period)}</h3><div class="time-machine-swatches">${variation.map(color=>`<span style="--swatch-color:${color}" aria-label="${color}"></span>`).join("")}</div><button type="button" class="text-button" data-save-time-palette="${escapeHtml(period)}">Save ${escapeHtml(period)} palette</button></article>`;
+        }).join("")}</div>
+      </details>
+      <details class="colour-intelligence panel">
+        <summary><span><p class="eyebrow">Build from your colours</p><strong>Colour Composer</strong></span><span class="field-note">Calculated HSL harmony experiments</span></summary>
+        <div class="composer-controls"><label for="composerBaseColor">Starting colour<select id="composerBaseColor">${paletteColors.map(color=>`<option value="${color}">${color.toUpperCase()}</option>`).join("")}</select></label><label for="composerHarmony">Harmony<select id="composerHarmony"><option value="complementary">Complementary</option><option value="analogous">Analogous</option><option value="triadic">Triadic</option><option value="monochromatic">Monochromatic</option></select></label><label for="composerSaturation">Saturation <output id="composerSaturationValue">100%</output><input id="composerSaturation" type="range" min="0" max="200" value="100"></label><label for="composerLightness">Lightness adjustment <output id="composerLightnessValue">0%</output><input id="composerLightness" type="range" min="-20" max="20" value="0"></label></div>
+        <label for="composerPaletteName">Name your palette<input id="composerPaletteName" maxlength="80" placeholder="A name for this colour experiment"></label>
+        <div id="composerPalettePreview" class="composer-palette-preview" aria-live="polite"></div><div id="composerGradientPreview" class="composer-gradient-preview" role="img" aria-label="Generated custom palette gradient"></div><div class="composer-actions"><button id="saveComposedPalette" class="secondary-button" type="button">Save palette to My Archive</button><button id="exportComposedPalette" class="text-button" type="button">Export palette JSON</button></div>
+      </details>
+      <details class="colour-intelligence panel">
+        <summary><span><p class="eyebrow">Combine visual references</p><strong>Palette Compatibility</strong></span><span class="field-note">Colour relationships only</span></summary>
+        <div class="compatibility-source-grid"><label for="compatibilitySourceOne">First palette source<select id="compatibilitySourceOne"><option value="0">${escapeHtml(compatibilitySources[0].title)}</option>${compatibilitySources.slice(1).map((item,index)=>`<option value="${index+1}">${escapeHtml(item.title)}</option>`).join("")}<option value="-1">Enter HEX values manually</option></select><input id="compatibilityColorsOne" maxlength="100" value="${paletteColors.join(", ")}" aria-label="First palette HEX values"></label><label for="compatibilitySourceTwo">Second palette source<select id="compatibilitySourceTwo"><option value="-1">Enter HEX values manually</option>${compatibilitySources.map((item,index)=>`<option value="${index}">${escapeHtml(item.title)}</option>`).join("")}</select><input id="compatibilityColorsTwo" maxlength="100" placeholder="#123456, #ABCDEF, #FEDCBA" aria-label="Second palette HEX values"></label></div>
+        <label for="compatibilityPaletteName">Name the combined palette<input id="compatibilityPaletteName" maxlength="80" placeholder="A name for this combination"></label>
+        <div class="composer-actions"><button id="analyzePaletteCompatibility" class="secondary-button" type="button">Compare palettes</button><button id="savePaletteCompatibility" class="text-button" type="button" disabled>Save combined palette</button></div><div id="paletteCompatibilityResult" class="compatibility-result" aria-live="polite"></div>
+        <p class="field-note">Use a friend's palette only with their permission. This comparison concerns colour combinations—not people, relationships, or psychological compatibility.</p>
+      </details>
+      <details class="colour-intelligence panel">
+        <summary><span><p class="eyebrow">Algorithmic composition</p><strong>Generative Colour Artwork</strong></span><span class="field-note">Uses the actual ten-colour palette</span></summary>
+        <label for="artworkStyle">Composition style<select id="artworkStyle"><option>Geometric</option><option>Organic</option><option>Abstract</option><option>Minimalist</option><option>Fluid</option><option>Layered</option><option>Architectural</option></select></label>
+        <button id="generatePaletteArtwork" class="secondary-button" type="button">Generate another composition</button><div id="paletteArtworkPreview" class="palette-artwork-preview"></div>
+        <div class="composer-actions"><button id="savePaletteArtwork" class="secondary-button" type="button">Save artwork to My Archive</button><button id="downloadPaletteArtwork" class="text-button" type="button">Download SVG</button><button id="setArtworkProfileBackground" class="text-button" type="button">Use as profile background</button></div>
+        <p class="field-note">Compositions are generated locally in your browser. Profile artwork is private and can be changed or cleared from Profile.</p>
+      </details>
       <section class="color-palette-section panel color-contrast-tool" aria-labelledby="colorContrastHeading">
         <p class="eyebrow">A practical colour tool</p><h2 id="colorContrastHeading">Try a text and background pairing</h2>
         <p>Contrast is calculated in your browser. This check is a useful starting point, not a complete accessibility review.</p>
@@ -1732,14 +1812,188 @@ function renderColorAnalysisPage() {
     const color=button.dataset.analysisColor;
     const description=describeAnalysisColor(color);
     document.querySelectorAll("[data-analysis-color]").forEach(swatch=>swatch.setAttribute("aria-pressed",String(swatch===button)));
-    $("analysisColorDetail").innerHTML=`<div class="color-detail-swatch" style="--swatch-color:${escapeHtml(color)}" aria-hidden="true"></div><div class="color-detail-copy"><p class="eyebrow">${escapeHtml(button.dataset.colorGroup)} colour · ${escapeHtml(description.family)}</p><h2>${escapeHtml(description.name)}</h2><p class="color-detail-hex">${escapeHtml(color.toUpperCase())}</p><p>${escapeHtml(description.note)}</p><button class="secondary-button" type="button" data-copy-analysis-color="${escapeHtml(color)}">Copy HEX</button></div>`;
+    $("analysisColorDetail").innerHTML=`<div class="color-detail-swatch" style="--swatch-color:${escapeHtml(color)}" aria-hidden="true"></div><div class="color-detail-copy"><p class="eyebrow">${escapeHtml(button.dataset.colorGroup)} colour · ${escapeHtml(description.family)}</p><h2>${escapeHtml(description.name)}</h2><p class="color-detail-hex">${escapeHtml(color.toUpperCase())}</p><p>${escapeHtml(description.note)}</p><button class="secondary-button" type="button" data-copy-analysis-color="${escapeHtml(color)}">Copy HEX</button><details class="colour-museum-form"><summary>Save as a Colour Museum exhibit</summary><label for="museumAssociation">Your personal association<input id="museumAssociation" maxlength="240" placeholder="What does this colour bring to mind?"></label><label for="museumContext">Associated artwork or room<input id="museumContext" maxlength="160" placeholder="Optional"></label><label for="museumNotes">Your notes<textarea id="museumNotes" maxlength="500" placeholder="An observation about this colour or where you might use it"></textarea></label><button class="secondary-button" type="button" data-save-colour-exhibit="${escapeHtml(color)}">Save exhibit to My Archive</button></details></div>`;
     $("analysisColorDetail").querySelector("[data-copy-analysis-color]").addEventListener("click",async()=>{
       try{await navigator.clipboard.writeText(color);toast(`${color} copied`);}catch(error){toast("Could not copy the colour code: "+error.message);}
+    });
+    $("analysisColorDetail").querySelector("[data-save-colour-exhibit]").addEventListener("click",async()=>{
+      const item={id:`colour-exhibit-${crypto.randomUUID()}`,title:$("museumAssociation").value.trim()||description.name,kind:"colour-exhibit",color:color.toUpperCase(),family:description.family,association:$("museumAssociation").value.trim(),context:$("museumContext").value.trim(),notes:$("museumNotes").value.trim(),createdAt:Date.now(),body:`${color.toUpperCase()} · ${description.family}${$("museumAssociation").value.trim()?` · ${$("museumAssociation").value.trim()}`:""}`};
+      try{await saveDocument("archive",item.id,item);upsertArchiveItem(item);toast("Colour exhibit saved to My Archive");}
+      catch(error){toast("Could not save this colour exhibit: "+error.message);}
     });
   }));
   $("copyPaletteBtn").addEventListener("click",async()=>{
     try{await navigator.clipboard.writeText(palette.core.join(", "));toast("Core palette copied");}
     catch(error){toast("Could not copy the palette: "+error.message);}
+  });
+  document.querySelectorAll("[data-galaxy-color]").forEach(button=>button.addEventListener("click",()=>{
+    const color=button.dataset.galaxyColor;
+    const description=describeAnalysisColor(color);
+    const relationships=describeColorRelationships(color,paletteColors);
+    const relationText=[
+      relationships.complementary.length?`complementary to ${relationships.complementary.map(item=>item.hex).join(", ")}`:"",
+      relationships.analogous.length?`analogous to ${relationships.analogous.map(item=>item.hex).join(", ")}`:"",
+      relationships.triadic.length?`triadic with ${relationships.triadic.map(item=>item.hex).join(", ")}`:""
+    ].filter(Boolean).join(" · ")||"no close harmony match in this palette";
+    $("galaxyColourDetail").textContent=`${color.toUpperCase()} · ${description.family} · hue ${Math.round(rgbToHsl(parseHexColor(color)).hue)}° · ${relationText} · ${description.note}`;
+    $("materialAlchemyColor").value=color;
+    renderMaterialBoard();
+    const swatch=document.querySelector(`[data-analysis-color="${color}"]`);
+    if(swatch)swatch.click();
+  }));
+  const materials=[
+    ["Natural stone","A stone surface can show the colour through mineral variation and a matte or polished finish."],
+    ["Terracotta","Clay bodies and glazes shift the colour through firing, porosity, and glaze thickness."],
+    ["Ceramic","A glazed tile can make the same hue appear smoother and more reflective."],
+    ["Wood","Grain, stain, and the underlying wood tone influence the colour more than a flat HEX chip suggests."],
+    ["Glass","Tinted or translucent glass changes with what lies behind it and the direction of light."],
+    ["Metal","Painted, brushed, and polished metal produce different reflections and edge highlights."],
+    ["Fabric","Weave, pile, dye, and viewing angle can make textile colour vary across one surface."],
+    ["Paint and plaster","The substrate, sheen, and application texture affect how a wall colour reads."]
+  ];
+  function renderMaterialBoard(){
+    const color=$("materialAlchemyColor").value;
+    const finish=$("materialAlchemyFinish").value;
+    const light=$("materialAlchemyLight").value;
+    $("materialAlchemyBoard").innerHTML=materials.map(([name,description],index)=>`<article class="material-alchemy-sample material-surface-${index%4} material-finish-${finish} material-light-${light}"><span style="--material-color:${escapeHtml(color)}"></span><h3>${escapeHtml(name)}</h3><p>${escapeHtml(description)}</p></article>`).join("");
+    const lightDescription={daylight:"neutral daylight",warm:"warm indoor light",cool:"cool indoor light"}[light];
+    const finishDescription={matte:"A matte surface scatters more light and usually reduces sharp reflections.",satin:"A satin surface adds a soft sheen that can make the colour look brighter from some angles.",gloss:"A gloss surface reflects its surroundings and may create glare; check placement and cleaning needs.",textured:"A textured surface creates small light-and-shadow changes that can make one colour look uneven."}[finish];
+    $("materialAlchemyExplanation").textContent=`Previewing ${color.toUpperCase()} with a ${finish} finish under ${lightDescription}. ${finishDescription} This illustration is not a physical sample.`;
+  }
+  ["materialAlchemyColor","materialAlchemyFinish","materialAlchemyLight"].forEach(id=>$(id).addEventListener("change",renderMaterialBoard));
+  renderMaterialBoard();
+  document.querySelectorAll("[data-save-time-palette]").forEach(button=>button.addEventListener("click",async()=>{
+    const period=button.dataset.saveTimePalette;
+    const variation=createTimeOfDayPalette(paletteColors,period);
+    const item={id:`time-palette-${crypto.randomUUID()}`,title:`${palette.title} · ${period}`,kind:"time-palette",period,sourcePalette:palette.title,colors:variation,createdAt:Date.now(),body:`${period} variation of ${palette.title} · ${variation.join(", ")}`};
+    try{await saveDocument("archive",item.id,item);upsertArchiveItem(item);toast(`${period} palette saved to My Archive`);}
+    catch(error){toast("Could not save this palette variation: "+error.message);}
+  }));
+  const composedPalette=()=>composeColorHarmony(
+    $("composerBaseColor").value,
+    $("composerHarmony").value,
+    Number($("composerSaturation").value)/100,
+    Number($("composerLightness").value)/100
+  );
+  const renderComposedPalette=()=>{
+    const colors=composedPalette();
+    $("composerSaturationValue").value=`${$("composerSaturation").value}%`;
+    $("composerSaturationValue").textContent=$("composerSaturationValue").value;
+    $("composerLightnessValue").value=`${$("composerLightness").value}%`;
+    $("composerLightnessValue").textContent=$("composerLightnessValue").value;
+    $("composerGradientPreview").style.backgroundImage=`linear-gradient(110deg,${colors.map((color,index)=>`${color} ${Math.round(index/(colors.length-1)*100)}%`).join(",")})`;
+    $("composerPalettePreview").innerHTML=colors.map(color=>`<button type="button" data-composer-color="${color}" style="--swatch-color:${color}" aria-label="Select ${color}"><span>${color.toUpperCase()}</span></button>`).join("");
+    $("composerPalettePreview").querySelectorAll("[data-composer-color]").forEach(button=>button.addEventListener("click",()=>{
+      const baseColor=$("composerBaseColor");
+      const color=button.dataset.composerColor;
+      if(!Array.from(baseColor.options).some(option=>option.value===color)){
+        const option=document.createElement("option");
+        option.value=color;
+        option.textContent=color.toUpperCase();
+        baseColor.add(option);
+      }
+      baseColor.value=color;
+      renderComposedPalette();
+    }));
+  };
+  ["composerBaseColor","composerHarmony","composerSaturation","composerLightness"].forEach(id=>$(id).addEventListener("input",renderComposedPalette));
+  ["composerBaseColor","composerHarmony"].forEach(id=>$(id).addEventListener("change",renderComposedPalette));
+  renderComposedPalette();
+  $("saveComposedPalette").addEventListener("click",async()=>{
+    const colors=composedPalette(),title=$("composerPaletteName").value.trim();
+    if(!title){toast("Name your palette before saving.");$("composerPaletteName").focus();return;}
+    const gradient=`linear-gradient(110deg,${colors.map((color,index)=>`${color} ${Math.round(index/(colors.length-1)*100)}%`).join(",")})`;
+    const item={id:`custom-palette-${crypto.randomUUID()}`,title,kind:"custom-palette",colors,gradient,createdAt:Date.now(),body:`${$("composerHarmony").value} palette from ${$("composerBaseColor").value.toUpperCase()} · ${colors.join(", ")}`};
+    try{await saveDocument("archive",item.id,item);upsertArchiveItem(item);toast("Custom palette saved to My Archive");}
+    catch(error){toast("Could not save your palette: "+error.message);}
+  });
+  $("exportComposedPalette").addEventListener("click",()=>{
+    const colors=composedPalette();
+    const item={title:$("composerPaletteName").value.trim()||"Mawaysu colour experiment",harmony:$("composerHarmony").value,colors,gradient:`linear-gradient(110deg,${colors.map((color,index)=>`${color} ${Math.round(index/(colors.length-1)*100)}%`).join(",")})`,source:palette.title};
+    const blob=new Blob([JSON.stringify(item,null,2)],{type:"application/json"});
+    const url=URL.createObjectURL(blob),link=document.createElement("a");
+    link.href=url;link.download="mawaysu-colour-palette.json";link.click();
+    window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+  });
+  let comparisonPalette=null;
+  const setCompatibilitySource=(selectId,inputId)=>{
+    const selected=Number($(selectId).value);
+    const input=$(inputId);
+    if(selected>=0&&compatibilitySources[selected]){
+      input.value=compatibilitySources[selected].colors.join(", ");
+      input.disabled=true;
+    }else input.disabled=false;
+    comparisonPalette=null;
+    $("savePaletteCompatibility").disabled=true;
+  };
+  [["compatibilitySourceOne","compatibilityColorsOne"],["compatibilitySourceTwo","compatibilityColorsTwo"]].forEach(([selectId,inputId])=>{
+    $(selectId).addEventListener("change",()=>setCompatibilitySource(selectId,inputId));
+    $(inputId).addEventListener("input",()=>{comparisonPalette=null;$("savePaletteCompatibility").disabled=true;});
+    setCompatibilitySource(selectId,inputId);
+  });
+  const readCompatibilityPalette=(selectId,inputId)=>{
+    const selected=Number($(selectId).value);
+    if(selected>=0&&compatibilitySources[selected])return [...compatibilitySources[selected].colors];
+    return $(inputId).value.split(/[,\s]+/).filter(Boolean);
+  };
+  $("analyzePaletteCompatibility").addEventListener("click",()=>{
+    const first=readCompatibilityPalette("compatibilitySourceOne","compatibilityColorsOne");
+    const second=readCompatibilityPalette("compatibilitySourceTwo","compatibilityColorsTwo");
+    if(first.length<3||first.length>10||second.length<3||second.length>10||[...first,...second].some(color=>!parseHexColor(color))){
+      comparisonPalette=null;
+      $("savePaletteCompatibility").disabled=true;
+      $("paletteCompatibilityResult").textContent="Choose or enter 3–10 valid six-digit HEX colours for each palette.";
+      return;
+    }
+    const common=first.filter(color=>second.some(other=>other.toLowerCase()===color.toLowerCase()));
+    const complementary=second.slice(0,5).map(color=>{
+      const hsl=rgbToHsl(parseHexColor(color));
+      return hslToHex({...hsl,hue:hsl.hue+180});
+    });
+    const combined=[...new Set([...first,...second].map(color=>color.toUpperCase()))].slice(0,10);
+    const relationshipProfile=analyzePalette(combined);
+    comparisonPalette=combined;
+    $("savePaletteCompatibility").disabled=false;
+    $("paletteCompatibilityResult").innerHTML=`<p><strong>Shared exact HEX colours:</strong> ${common.length?common.map(color=>escapeHtml(color.toUpperCase())).join(", "):"None; complementary or contrasting colours can still work together."}</p><p><strong>Calculated complementary accents:</strong> ${complementary.map(color=>escapeHtml(color.toUpperCase())).join(", ")}</p><p><strong>Combined palette:</strong> ${relationshipProfile.harmony.analogousPairs} analogous pairs, ${relationshipProfile.harmony.complementaryPairs} complementary pairs, and ${relationshipProfile.harmony.triadicTriples} triadic groups. Internal contrast ranges from ${relationshipProfile.contrastRange.min.toFixed(2)}:1 to ${relationshipProfile.contrastRange.max.toFixed(2)}:1.</p><p>Try the combined set in a small artwork, a textile, or a reversible room accent before committing to a large surface.</p><div class="compatibility-swatches">${combined.map(color=>`<span style="--swatch-color:${escapeHtml(color)}"></span>`).join("")}</div>`;
+  });
+  $("savePaletteCompatibility").addEventListener("click",async()=>{
+    if(!comparisonPalette?.length){toast("Compare two palettes before saving their combination.");return;}
+    const title=$("compatibilityPaletteName").value.trim()||"Palette combination";
+    const item={id:`compatible-palette-${crypto.randomUUID()}`,title,kind:"compatible-palette",colors:comparisonPalette,createdAt:Date.now(),body:`A creative colour combination · ${comparisonPalette.join(", ")}`};
+    try{await saveDocument("archive",item.id,item);upsertArchiveItem(item);toast("Combined palette saved to My Archive");}
+    catch(error){toast("Could not save the combined palette: "+error.message);}
+  });
+  let artworkSequence=0,artworkSvg="",artworkId="";
+  const renderArtwork=()=>{
+    artworkSequence++;
+    artworkSvg=makePaletteArtwork(paletteColors,$("artworkStyle").value,artworkSequence);
+    artworkId=`palette-artwork-${crypto.randomUUID()}`;
+    $("paletteArtworkPreview").innerHTML=artworkSvg;
+  };
+  const createArtworkItem=()=>({id:artworkId,title:`${palette.title} · ${$("artworkStyle").value} composition`,kind:"palette-artwork",style:$("artworkStyle").value,colors:paletteColors,svg:artworkSvg,createdAt:Date.now(),body:`Locally generated ${$("artworkStyle").value.toLowerCase()} artwork using the ${palette.title} palette.`});
+  $("generatePaletteArtwork").addEventListener("click",renderArtwork);
+  $("artworkStyle").addEventListener("change",renderArtwork);
+  renderArtwork();
+  $("savePaletteArtwork").addEventListener("click",async()=>{
+    const item=createArtworkItem();
+    try{await saveDocument("archive",item.id,item);upsertArchiveItem(item);toast("Artwork saved to My Archive");}
+    catch(error){toast("Could not save the artwork: "+error.message);}
+  });
+  $("setArtworkProfileBackground").addEventListener("click",async()=>{
+    const item=createArtworkItem();
+    try{
+      await saveDocument("archive",item.id,item);
+      upsertArchiveItem(item);
+      await saveDocument("profile","main",{profileBackgroundArtworkId:item.id});
+      state.profile={...state.profile,profileBackgroundArtworkId:item.id};
+      toast("Artwork saved and set as your profile background");
+    }catch(error){toast("Artwork was not set as your profile background: "+error.message);}
+  });
+  $("downloadPaletteArtwork").addEventListener("click",()=>{
+    const blob=new Blob([artworkSvg],{type:"image/svg+xml"});
+    const url=URL.createObjectURL(blob),link=document.createElement("a");
+    link.href=url;link.download="mawaysu-palette-artwork.svg";link.click();
+    window.setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
   const updateColorPair=()=>{
     const foreground=$("pairForeground").value;
@@ -1776,8 +2030,52 @@ function renderRoomAnalysisPage() {
   const palette=savedColorProfiles.find(item=>Number.isFinite(score)&&score>=item.range[0]&&score<=item.range[1]);
   const colors=palette?.core||["#a3bfa8","#7fb7b7","#b2d4e1","#f5f1e3","#d8a7a7"];
   const room=state.rooms[state.rooms.length-1];
+  const designIdentity=getArchitecturalIdentity(archetype?.name);
+  const hybridIdentities=getArchitecturalIdentities();
+  const currentIdentityName=designIdentity?`The ${designIdentity.name}`:"";
+  const roomPaletteColors=palette?[...palette.core,...palette.support]:colors;
   const personalProfile=roomArchetypeProfiles[archetype?.name];
   const defaultProfile=[["Stimulation","Notice whether you prefer a quieter setting, lively detail, or different options at different times."],["Layout","Choose a layout that makes movement and everyday tasks workable for you."],["Window and light","Consider daylight, privacy, shade, and adjustable task lighting."],["Personal touches","Choose objects, colours, and textures that feel meaningful to you."]];
+  const sensoryPreferenceFields=[
+    {key:"stimulation",label:"Stimulation",options:["A quieter, visually simpler setting","More layered or lively details","A flexible mix that changes by activity","No preference recorded"]},
+    {key:"layout",label:"Layout",options:["Open routes and easy reach","Zones for different activities","A more private or sheltered area","A flexible mix of open and private areas","No preference recorded"]},
+    {key:"windowLight",label:"Window and light",options:["Bright daylight when available","Diffused light and reduced glare","Adjustable light for different activities","More privacy or lower light","No preference recorded"]},
+    {key:"personalTouches",label:"Personal touches",options:["A few selected objects","Collections or displays","Changeable artwork and projects","Mostly private or minimal details","No preference recorded"]}
+  ];
+  const savedSensoryPreferences=state.profile.roomSensoryPreferences||{};
+  const sensoryMapMarkup=()=>sensoryPreferenceFields.map(field=>{
+    const preference=$(`sensoryPreference${field.key}`)?.value||savedSensoryPreferences[field.key]||"No preference recorded";
+    return `<article class="sensory-map-point"><span class="sensory-map-mark" aria-hidden="true">${field.key==="stimulation"?"◌":field.key==="layout"?"⌂":field.key==="windowLight"?"☼":"✧"}</span><div><h3>${escapeHtml(field.label)}</h3><strong>${escapeHtml(preference)}</strong><small>${field.key==="stimulation"?"Visual detail, colour, and texture":field.key==="layout"?"Movement, privacy, and activity zones":field.key==="windowLight"?"Daylight, glare, and adjustable illumination":"Objects, artwork, and personal displays"}</small></div></article>`;
+  }).join("");
+  const elementDimensionDetails=(element,item)=>{
+    const sensoryLabel={Walls:"Stimulation",Flooring:"Layout",Furniture:"Layout",Lighting:"Window and light"}[element];
+    const sensoryText=(personalProfile||defaultProfile).find(([label])=>label===sensoryLabel)?.[1]||defaultProfile.find(([label])=>label===sensoryLabel)[1];
+    const sensoryCheck={
+      Walls:"Try a small finish sample in daylight and evening light; choose the texture and visual contrast you prefer.",
+      Flooring:"Compare a physical sample for grip, sound, cleaning, and comfort underfoot before deciding.",
+      Furniture:"Check reach, support, firmness, and clear paths in the actual room; no silhouette suits everyone.",
+      Lighting:"Test brightness, direction, glare, and colour temperature for the activities and times you use the room."
+    }[element];
+    const functionalCheck={
+      Walls:"Check cleanability, moisture, rental permissions, and the condition of the existing surface.",
+      Flooring:"Check slip resistance, transitions, climate, maintenance, budget, and mobility needs.",
+      Furniture:"Keep everyday objects within comfortable reach and leave routes that work for the people sharing the room.",
+      Lighting:"Pair useful task lighting with ambient options; keep glare and electrical changes in mind."
+    }[element];
+    const adaptability={
+      Walls:"Start with a swatch, removable art, or a limited accent area before changing a whole surface.",
+      Flooring:"Test a sample or a securely placed, movable covering before replacing the floor.",
+      Furniture:"Try rearranging existing pieces or a repairable second-hand option before purchasing new furniture.",
+      Lighting:"Begin with a movable lamp and adjustable bulb before considering permanent electrical work."
+    }[element];
+    return [
+      ["Aesthetic identity",item[0]],
+      ["Sensory experience",`${sensoryText} ${sensoryCheck}`],
+      ["Functional considerations",`${item[1]} ${functionalCheck}`],
+      ["Personal expression",`${item[2]} Let your own preferences decide which details stay visible.`],
+      ["Adaptability",`${designIdentity?.language||"Keep the design flexible and led by your needs."} ${adaptability}`]
+    ];
+  };
   const sensoryProfileMarkup=(personalProfile||defaultProfile).map(([label,text])=>`<div><strong>${escapeHtml(label)}</strong><span>${escapeHtml(text)}</span></div>`).join("");
   routeContent.innerHTML=`${pageHeading("Environmental design","Room Analysis","Explore four room elements and a personal sensory profile inspired by your archetype. These are flexible design ideas, not predictions or clinical advice.")}
     <section class="room-analysis-experience">
@@ -1797,6 +2095,36 @@ function renderRoomAnalysisPage() {
         <article class="room-needs-card panel"><span class="room-needs-icon" aria-hidden="true">◌</span><p class="eyebrow">Personal choice</p><h3>Start with your needs</h3><p>Consider noise, privacy, shared use, sensory preferences, culture, climate, access needs, and budget.</p></article>
       </section>
       <section class="room-sensory-profile panel"><p class="eyebrow">A personal sensory profile${archetype?` · ${escapeHtml(archetype.name)}`:""}</p><h2>Four ways to shape the space</h2><p class="room-profile-note">These are optional starting points from your archetype profile. Your own preferences come first.</p><div class="room-sensory-list">${sensoryProfileMarkup}</div><p class="field-note">Design associations are personal and vary between people; they are not validated treatments or guaranteed effects.</p></section>
+      <details class="sensory-space-map panel"><summary><span><p class="eyebrow">Your choices lead</p><strong>Sensory Space Map</strong></span><span class="field-note">Optional preferences · private to your account</span></summary>
+        <p>Record what suits you today. These preferences can vary by room, activity, culture, access needs, or circumstance; change or clear them whenever you like.</p>
+        <div id="sensorySpaceMap" class="sensory-map-grid" aria-live="polite">${sensoryMapMarkup()}</div>
+        <div class="sensory-preference-controls">${sensoryPreferenceFields.map(field=>`<label for="sensoryPreference${field.key}">${escapeHtml(field.label)}<select id="sensoryPreference${field.key}" data-sensory-preference="${field.key}">${field.options.map(option=>`<option value="${escapeHtml(option)}" ${(savedSensoryPreferences[field.key]||"No preference recorded")===option?"selected":""}>${escapeHtml(option)}</option>`).join("")}</select></label>`).join("")}</div>
+        <button id="saveSensoryPreferences" class="secondary-button" type="button">Save my sensory preferences</button>
+      </details>
+      ${designIdentity?`<details class="architecture-identity panel"><summary><span><p class="eyebrow">Archetype-specific architecture</p><strong>${escapeHtml(designIdentity.concept)}</strong></span><span class="field-note">Explore the design language</span></summary>
+        <p>${escapeHtml(designIdentity.philosophy)}</p><p class="field-note">A creative design direction inspired by your result, not a validated personality-to-architecture rule. Keep what fits; change or ignore the rest.</p>
+        <div class="architecture-language-grid"><article><h3>Visual language</h3><p>${escapeHtml(designIdentity.language)}</p></article><article><h3>Material vocabulary</h3><div class="architecture-materials">${designIdentity.materials.map(material=>`<span>${escapeHtml(material)}</span>`).join("")}</div></article></div>
+        <article class="signature-object-card"><div><p class="eyebrow">Signature architectural object</p><h3>${escapeHtml(designIdentity.object)}</h3><p>${escapeHtml(designIdentity.reason)}</p><p><strong>Affordable alternative:</strong> ${escapeHtml(designIdentity.alternative)}</p></div><div class="signature-object-swatch" style="--object-color:${escapeHtml(colors[2])}" aria-hidden="true"></div></article>
+        <h3>Four room elements · five ways to consider each</h3><div class="architecture-elements">${["Walls","Flooring","Furniture","Lighting"].map(element=>{
+          const item=roomArchetypeDesigns[archetype.name]?.[element];
+          if(!item)return "";
+          const details=elementDimensionDetails(element,item);
+          return `<article class="architecture-element-card"><p class="eyebrow">${element}</p><h4>${escapeHtml(item[0])}</h4><p>${escapeHtml(item[1])}</p><div class="element-dimensions">${details.map(([label,text])=>`<details><summary>${escapeHtml(label)}</summary><p>${escapeHtml(text)}</p></details>`).join("")}</div></article>`;
+        }).join("")}</div>
+      </details>`:""}
+      <details class="hybrid-design-explorer panel"><summary><span><p class="eyebrow">A user-curated exploration</p><strong>Blend three design identities</strong></span><span class="field-note">You choose the roles · no inferred quiz weights</span></summary>
+        <p>Choose three archetypes to explore one integrated room concept. The first sets the spatial anchor, the second guides materials and practical details, and the third contributes a small, changeable accent. This is a creative design exercise—not a score-derived result or a psychological compatibility test.</p>
+        <div class="hybrid-design-controls">${["Primary spatial anchor","Secondary material influence","Tertiary accent influence"].map((label,index)=>`<label for="hybridArchetype${index+1}">${label}<select id="hybridArchetype${index+1}"><option value="">Choose an archetype</option>${hybridIdentities.map(identity=>`<option value="${escapeHtml(`The ${identity.name}`)}" ${index===0&&currentIdentityName===`The ${identity.name}`?"selected":""}>${escapeHtml(`The ${identity.name}`)}</option>`).join("")}</select></label>`).join("")}</div>
+        <div class="composer-actions"><button id="generateHybridDesign" class="secondary-button" type="button">Create integrated design</button><button id="saveHybridDesign" class="text-button" type="button" disabled>Save this design to My Archive</button></div><div id="hybridDesignResult" class="hybrid-design-result" aria-live="polite"></div>
+      </details>
+      <details class="spatial-harmony panel"><summary><span><p class="eyebrow">Integrated room concept</p><strong>Spatial Harmony</strong></span><span class="field-note">Explore colour and material relationships</span></summary>
+        <p>Compare the four existing room elements together. The calculation describes colour relationships; material notes are practical prompts, not a guarantee of visual or functional fit.</p>
+        <div class="harmony-controls">${["Walls","Flooring","Furniture","Lighting"].map((element,index)=>`<label for="harmony${element}">${element} colour<select id="harmony${element}" data-harmony-element="${element}">${[...palette?.core||colors,...palette?.support||[]].map((color,colorIndex)=>`<option value="${color}" ${colorIndex===index?"selected":""}>${color.toUpperCase()}</option>`).join("")}</select></label>`).join("")}
+        ${["Walls","Flooring","Furniture","Lighting"].map((element,index)=>`<label for="harmonyMaterial${element}">${element} material<select id="harmonyMaterial${element}" data-harmony-material="${element}">${["paint / plaster","wood","stone / ceramic","textile","glass / metal"].map((material,materialIndex)=>`<option value="${material}" ${materialIndex===(index%5)?"selected":""}>${material}</option>`).join("")}</select></label>`).join("")}
+        </div><div class="harmony-context-controls"><label><input id="harmonyClearPath" type="checkbox"> Prioritize a clear movement route</label><label><input id="harmonyLowGlare" type="checkbox"> Prioritize reduced glare</label><label><input id="harmonyEasyCare" type="checkbox"> Prioritize easy-care finishes</label></div>
+        <div id="harmonyResult" class="harmony-result" aria-live="polite"></div><button id="saveHarmonyBtn" class="secondary-button" type="button">Save Spatial Harmony to My Archive</button>
+      </details>
+      ${designIdentity?`<section class="signature-space panel"><p class="eyebrow">A personal environmental-design concept</p><h2>MAWAESU Signature Space</h2><p>One adaptable direction combining your saved archetype, existing palette, and the four room elements. This is a starting point, not a fixed profile.</p><div id="signatureSpaceElements" class="signature-space-elements"></div><label for="signaturePreferences">Your preferences or practical constraints <span class="field-note">(optional)</span></label><textarea id="signaturePreferences" maxlength="500" placeholder="For example: renter-friendly, humid climate, shared room, low-maintenance, or a colour you want to avoid"></textarea><p class="field-note">Your own stated preferences and access needs take priority over archetype-inspired suggestions. The existing quiz currently stores one overall-result archetype, not three weighted scores, so no hybrid result is fabricated.</p><button id="saveSignatureSpaceBtn" class="primary-button" type="button">Save Signature Space to My Archive</button></section>`:""}
       <section class="room-plan-card panel"><div><p class="eyebrow">Put it into practice</p><h2>Your space, in your words</h2>${room?`<p class="room-plan-saved">Latest saved plan: <strong>${escapeHtml(room.type||"Room")}</strong>${room.atmosphere?` · ${escapeHtml(room.atmosphere)} atmosphere`:""}${room.need?` · Focus: ${escapeHtml(room.need)}`:""}</p>`:`<p>Describe the room, what you would like to feel or do there, and any limits you want to work within. You can save your plan privately.</p>`}<a class="primary-button" href="#spaces">Open room description planner</a></section>
       <nav class="profile-tool-links analysis-route-actions" aria-label="Continue exploring"><a class="secondary-button" href="#color-analysis">Back to colour analysis</a><a class="text-button" href="#profile">Return to Profile</a></nav>
     </section>`;
@@ -1820,6 +2148,153 @@ function renderRoomAnalysisPage() {
     part.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();showRoomElement(part.dataset.roomPart);}});
   });
   showRoomElement("Walls");
+  let currentHybridDesign=null;
+  const hybridControls=[1,2,3].map(index=>$(`hybridArchetype${index}`));
+  const renderHybridDesign=()=>{
+    const names=hybridControls.map(control=>control.value);
+    const identities=names.map(getArchitecturalIdentity);
+    if(names.some(name=>!name)||new Set(names).size!==3||identities.some(identity=>!identity)){
+      currentHybridDesign=null;
+      $("saveHybridDesign").disabled=true;
+      $("hybridDesignResult").textContent="Choose three different archetypes to create a design blend.";
+      return;
+    }
+    const keys=identities.map(identity=>assessmentArchetypes.find(([name])=>name.endsWith(`The ${identity.name}`))?.[0]);
+    if(keys.some(key=>!key)){
+      currentHybridDesign=null;
+      $("saveHybridDesign").disabled=true;
+      $("hybridDesignResult").textContent="One of the selected design profiles is unavailable.";
+      return;
+    }
+    const [primary,secondary,tertiary]=identities;
+    const [primaryKey,secondaryKey,tertiaryKey]=keys;
+    const palettes=keys.map(key=>{
+      const index=assessmentArchetypes.findIndex(([name])=>name===key);
+      return savedColorProfiles[index];
+    });
+    const blendedColors=[
+      ...palettes[0].core.slice(0,3),
+      ...palettes[1].core.slice(0,3),
+      ...palettes[2].support.slice(0,3)
+    ];
+    const elements=Object.fromEntries(["Walls","Flooring","Furniture","Lighting"].map(element=>{
+      const primaryRec=roomArchetypeDesigns[primaryKey][element];
+      const secondaryRec=roomArchetypeDesigns[secondaryKey][element];
+      const tertiaryRec=roomArchetypeDesigns[tertiaryKey][element];
+      const details={
+        Walls:`Set the main surface with ${primaryRec[0].toLowerCase()}; echo it with ${secondary.materials[0]} as a limited, reversible detail, then use ${tertiary.object.toLowerCase()} to hold a small personal accent.`,
+        Flooring:`Begin with ${primaryRec[0].toLowerCase()}; compare ${secondary.materials[0]} as a practical finish note and reserve ${tertiaryRec[2].toLowerCase()} for a secure, replaceable textile detail.`,
+        Furniture:`Anchor the arrangement with ${primaryRec[0].toLowerCase()}; bring in ${secondary.materials[0]} through repairable surfaces and keep ${tertiary.object.toLowerCase()} as a changeable focal detail.`,
+        Lighting:`Use ${primaryRec[0].toLowerCase()} as the activity-led lighting direction; add ${secondary.materials[0]} through a shade or fitting and treat ${tertiary.object.toLowerCase()} as a small optional accent.`
+      }[element];
+      return [element,{recommendation:details,primary:primaryRec[0],secondary:secondaryRec[0],tertiary:tertiaryRec[2]}];
+    }));
+    const materials=[...new Set([...primary.materials.slice(0,2),...secondary.materials.slice(0,2),...tertiary.materials.slice(0,2)])];
+    currentHybridDesign={
+      id:`hybrid-design-${crypto.randomUUID()}`,
+      title:`${primary.concept} · Curated design blend`,
+      kind:"hybrid-design",
+      archetypes:names,
+      identity:`${primary.concept} with material details from ${secondary.concept} and accents from ${tertiary.concept}`,
+      colors:blendedColors,
+      materials,
+      elements,
+      createdAt:Date.now(),
+      body:`User-curated design roles: ${primary.name} as spatial anchor, ${secondary.name} as material influence, and ${tertiary.name} as accent influence.`
+    };
+    $("saveHybridDesign").disabled=false;
+    $("hybridDesignResult").innerHTML=`<h3>${escapeHtml(currentHybridDesign.identity)}</h3><p class="field-note">Role contributions follow your selected order; they are not assessment scores or claims about a person's preferences.</p><div class="hybrid-palette" aria-label="Combined existing archetype colours">${blendedColors.map(color=>`<span style="--swatch-color:${escapeHtml(color)}" aria-label="${color}"></span>`).join("")}</div><p><strong>Material vocabulary:</strong> ${materials.map(escapeHtml).join(" · ")}</p><p><strong>Signature objects:</strong> ${escapeHtml(primary.object)}, with ${escapeHtml(secondary.object)} and ${escapeHtml(tertiary.object)} available as alternatives or small details.</p><div class="hybrid-element-grid">${Object.entries(elements).map(([element,item])=>`<article><h4>${escapeHtml(element)}</h4><p>${escapeHtml(item.recommendation)}</p><small>Primary: ${escapeHtml(primary.name)} · Secondary: ${escapeHtml(secondary.name)} · Accent: ${escapeHtml(tertiary.name)}</small></article>`).join("")}</div><p>Change any role above to explore a different integrated direction. Adapt the materials, colors, and layout to your actual room, budget, culture, access needs, and taste.</p>`;
+  };
+  hybridControls.forEach(control=>control.addEventListener("change",()=>{
+    currentHybridDesign=null;
+    $("saveHybridDesign").disabled=true;
+  }));
+  $("generateHybridDesign").addEventListener("click",renderHybridDesign);
+  $("saveHybridDesign").addEventListener("click",async()=>{
+    if(!currentHybridDesign){toast("Create a design blend before saving it.");return;}
+    try{await saveDocument("archive",currentHybridDesign.id,currentHybridDesign);upsertArchiveItem(currentHybridDesign);toast("Curated design blend saved to My Archive");}
+    catch(error){toast("Could not save this design blend: "+error.message);}
+  });
+  const renderSensoryMap=()=>{$("sensorySpaceMap").innerHTML=sensoryMapMarkup();};
+  sensoryPreferenceFields.forEach(field=>$(`sensoryPreference${field.key}`).addEventListener("change",renderSensoryMap));
+  $("saveSensoryPreferences").addEventListener("click",async()=>{
+    const preferences=Object.fromEntries(sensoryPreferenceFields.map(field=>[field.key,$(`sensoryPreference${field.key}`).value]));
+    try{
+      await saveDocument("profile","main",{roomSensoryPreferences:preferences});
+      Object.assign(savedSensoryPreferences,preferences);
+      state.profile={...state.profile,roomSensoryPreferences:preferences};
+      renderSensoryMap();
+      toast("Sensory preferences saved privately to your profile");
+    }catch(error){toast("Could not save your sensory preferences: "+error.message);}
+  });
+  const harmonyElements=["Walls","Flooring","Furniture","Lighting"];
+  const readHarmonyElements=()=>Object.fromEntries(harmonyElements.map(element=>[
+    element,
+    {
+      color:$(`harmony${element}`).value,
+      material:$(`harmonyMaterial${element}`).value
+    }
+  ]));
+  const readHarmonyContext=()=>({
+    clearPath:$("harmonyClearPath").checked,
+    lowGlare:$("harmonyLowGlare").checked,
+    easyCare:$("harmonyEasyCare").checked
+  });
+  const renderHarmony=()=>{
+    const result=analyzeSpatialHarmony(readHarmonyElements(),readHarmonyContext());
+    const priorities=[
+      readHarmonyContext().clearPath?"Keep the main movement route clear.":"Check the movement route against the room's actual use.",
+      readHarmonyContext().lowGlare?"Test reflective finishes and lamp angles to reduce unwanted glare.":"",
+      readHarmonyContext().easyCare?"Compare cleaning, repair, and replacement needs before choosing finishes.":""
+    ].filter(Boolean);
+    $("harmonyResult").innerHTML=`<div class="harmony-score"><strong>${result.coherence}</strong><span>colour relationship index</span></div><p class="field-note">A descriptive hue-relationship summary, not a validated measure of room quality. Accessibility, material compatibility, climate, maintenance, and function require your context.</p><div class="harmony-dimension-grid">${result.dimensions.map(item=>`<article><h3>${escapeHtml(item.label)}</h3><p>${escapeHtml(item.summary)}</p></article>`).join("")}</div><h3>Cross-element relationships</h3><div class="harmony-relationship-grid">${result.relationships.map(item=>`<article><p class="eyebrow">${item.kind==="whole room"?"Whole room":item.kind}</p><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.summary)}</p></article>`).join("")}</div><ul class="harmony-priorities">${priorities.map(item=>`<li>${escapeHtml(item)}</li>`).join("")}</ul><p><strong>Potential conflict:</strong> ${result.dimensions.find(item=>item.label==="Functional conflicts").summary}</p><p><strong>Alternative:</strong> Keep the two largest surfaces in related hues, then move stronger contrast to a smaller furniture or lighting accent. Try samples in the actual room before buying materials.</p>`;
+  };
+  harmonyElements.forEach(element=>{
+    $(`harmony${element}`).addEventListener("change",renderHarmony);
+    $(`harmonyMaterial${element}`).addEventListener("change",renderHarmony);
+  });
+  ["harmonyClearPath","harmonyLowGlare","harmonyEasyCare"].forEach(id=>$(id).addEventListener("change",renderHarmony));
+  renderHarmony();
+  $("saveHarmonyBtn").addEventListener("click",async()=>{
+    const elements=readHarmonyElements(),context=readHarmonyContext();
+    const result=analyzeSpatialHarmony(elements,context);
+    const item={id:`spatial-harmony-${crypto.randomUUID()}`,title:"Spatial Harmony",kind:"spatial-harmony",elements,context,coherence:result.coherence,dimensions:result.dimensions,relationships:result.relationships,createdAt:Date.now(),body:`${result.coherence} colour relationship index · ${result.relationships.length} cross-element comparisons`};
+    try{await saveDocument("archive",item.id,item);upsertArchiveItem(item);toast("Spatial Harmony saved to My Archive");}
+    catch(error){toast("Could not save Spatial Harmony: "+error.message);}
+  });
+  if(designIdentity){
+    const elementNames=["Walls","Flooring","Furniture","Lighting"];
+    const selectedColors=Object.fromEntries(elementNames.map((element,index)=>[element,colors[index%colors.length]]));
+    const selectedDimensions=Object.fromEntries(elementNames.map(element=>[element,"Aesthetic identity"]));
+    const renderSignatureSpace=()=>{
+      $("signatureSpaceElements").innerHTML=elementNames.map(element=>{
+        const recommendation=roomArchetypeDesigns[archetype.name][element];
+        const color=selectedColors[element];
+        const [focus,detail]=elementDimensionDetails(element,recommendation).find(([label])=>label===selectedDimensions[element]);
+        return `<article class="signature-space-element"><span class="signature-colour-dot" style="--swatch-color:${escapeHtml(color)}"></span><div><h3>${element}</h3><p><strong>${escapeHtml(focus)}:</strong> ${escapeHtml(detail)}</p><small>${escapeHtml(color.toUpperCase())} · ${escapeHtml(recommendation[0])}</small></div><div class="signature-space-actions"><button class="text-button" type="button" data-signature-refresh="${element}">Try another palette colour</button><button class="text-button" type="button" data-signature-regenerate="${element}">Refresh this element</button></div></article>`;
+      }).join("");
+      document.querySelectorAll("[data-signature-refresh]").forEach(button=>button.addEventListener("click",()=>{
+        const element=button.dataset.signatureRefresh;
+        const currentIndex=roomPaletteColors.indexOf(selectedColors[element]);
+        selectedColors[element]=roomPaletteColors[(currentIndex+1)%roomPaletteColors.length];
+        renderSignatureSpace();
+      }));
+      document.querySelectorAll("[data-signature-regenerate]").forEach(button=>button.addEventListener("click",()=>{
+        const element=button.dataset.signatureRegenerate;
+        const dimensions=elementDimensionDetails(element,roomArchetypeDesigns[archetype.name][element]);
+        const currentIndex=dimensions.findIndex(([label])=>label===selectedDimensions[element]);
+        selectedDimensions[element]=dimensions[(currentIndex+1)%dimensions.length][0];
+        renderSignatureSpace();
+      }));
+    };
+    renderSignatureSpace();
+    $("saveSignatureSpaceBtn").addEventListener("click",async()=>{
+      const sensoryPreferences=Object.fromEntries(sensoryPreferenceFields.map(field=>[field.key,$(`sensoryPreference${field.key}`).value]));
+      const signature={id:`signature-space-${crypto.randomUUID()}`,title:`${designIdentity.concept} · Signature Space`,kind:"signature-space",archetype:archetype.name,identity:designIdentity.concept,philosophy:designIdentity.philosophy,signatureObject:designIdentity.object,materials:designIdentity.materials,sensoryPreferences,elements:Object.fromEntries(elementNames.map(element=>[element,{recommendation:roomArchetypeDesigns[archetype.name][element][0],focus:selectedDimensions[element],detail:elementDimensionDetails(element,roomArchetypeDesigns[archetype.name][element]).find(([label])=>label===selectedDimensions[element])[1],color:selectedColors[element]}])),preferences:$("signaturePreferences").value.trim(),savedAt:Date.now(),body:`${designIdentity.concept} · ${designIdentity.object} · Built from your archetype reflection, sensory preferences, and existing colour palette.`};
+      try{await saveDocument("archive",signature.id,signature);upsertArchiveItem(signature);toast("Signature Space saved to My Archive");}
+      catch(error){toast("Could not save Signature Space: "+error.message);}
+    });
+  }
 }
 
 const roomArchetypeProfiles={
@@ -1936,6 +2411,44 @@ function colorContrastRatio(foreground,background) {
   const first=luminance(foreground),second=luminance(background);
   if(first===null||second===null)return null;
   return (Math.max(first,second)+.05)/(Math.min(first,second)+.05);
+}
+
+function composeColorHarmony(baseColor,mode,saturationScale=1,lightnessShift=0) {
+  const parsed=parseHexColor(baseColor);
+  if(!parsed)throw new TypeError("Choose a valid six-digit HEX colour.");
+  const base=rgbToHsl(parsed);
+  const offsets={
+    complementary:[0,180,180,0,180],
+    analogous:[-40,-20,0,20,40],
+    triadic:[0,120,240,120,240],
+    monochromatic:[0,0,0,0,0]
+  }[mode];
+  if(!offsets)throw new RangeError("Choose a supported colour harmony.");
+  const lightnessOffsets=mode==="monochromatic"?[-.24,-.12,0,.12,.24]:[0,.05,-.05,.1,-.1];
+  return offsets.map((offset,index)=>hslToHex({
+    hue:base.hue+offset,
+    saturation:Math.max(0,Math.min(1,base.saturation*saturationScale)),
+    lightness:Math.max(.06,Math.min(.94,base.lightness+lightnessShift+lightnessOffsets[index]))
+  }));
+}
+
+function makePaletteArtwork(colors,style,seed) {
+  const safeColors=colors.filter(color=>parseHexColor(color));
+  if(safeColors.length<3)throw new Error("Artwork needs at least three valid palette colours.");
+  let hash=0;
+  for(const char of `${style}:${seed}`)hash=(hash*31+char.charCodeAt(0))>>>0;
+  const shapes=safeColors.map((color,index)=>{
+    const next=(hash+index*73)%1000;
+    const x=40+(next%760),y=35+((next*17)%480),size=30+((next*7)%105);
+    if(style==="Organic")return `<ellipse cx="${x}" cy="${y}" rx="${size}" ry="${Math.max(18,Math.round(size*.58))}" transform="rotate(${next%360} ${x} ${y})" fill="${color}" opacity=".72"/>`;
+    if(style==="Fluid")return `<path d="M${x-size} ${y}C${x-size*.6} ${y-size*1.3} ${x+size*.7} ${y+size*1.2} ${x+size} ${y-size*.1}C${x+size*.3} ${y+size*.9} ${x-size*.5} ${y+size*.7} ${x-size} ${y}Z" fill="${color}" opacity=".68"/>`;
+    if(style==="Architectural")return `<path d="M${x} 560V${y+size}H${x+size}V${y}H${x+size*.55}V${y-size*.4}H${x+size*.25}V${y}H${x}Z" fill="${color}" opacity=".78"/>`;
+    if(style==="Minimalist")return `<circle cx="${x}" cy="${y}" r="${Math.max(22,size*.55)}" fill="${color}" opacity=".82"/>`;
+    if(style==="Layered")return `<path d="M${x-size} ${y+size*.45}L${x-size*.2} ${y-size*.5}L${x+size*.6} ${y+size*.35}L${x+size} ${y-size*.1}L${x+size} ${y+size}L${x-size} ${y+size}Z" fill="${color}" opacity=".52"/><path d="M${x-size*.6} ${y+size*.7}L${x+size*.15} ${y-size*.1}L${x+size} ${y+size*.7}Z" fill="${color}" opacity=".7"/>`;
+    if(style==="Abstract")return `<rect x="${x-size}" y="${y-size*.65}" width="${size*2}" height="${size*1.3}" transform="rotate(${next%80-40} ${x} ${y})" rx="${next%18}" fill="${color}" opacity=".7"/>`;
+    return `<polygon points="${x},${y-size} ${x+size},${y} ${x},${y+size} ${x-size},${y}" fill="${color}" opacity=".76"/>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 600" role="img" aria-label="${escapeHtml(style)} artwork generated from your palette"><defs><linearGradient id="palette-art-bg" x2="1" y2="1"><stop stop-color="${safeColors[0]}"/><stop offset="1" stop-color="${safeColors[1]}"/></linearGradient></defs><rect width="840" height="600" fill="url(#palette-art-bg)"/>${shapes}<path d="M0 500Q210 430 420 520T840 490V600H0Z" fill="${safeColors[2]}" opacity=".35"/></svg>`;
 }
 
 function renderAnalysisSwatches(colors,group) {
@@ -2141,6 +2654,7 @@ function renderProfile() {
   const archetype = stored?.[0];
   const score = state.profile.archetypeScore ?? readPrivateLocalData("archetypeScore");
   const displayName=state.profile.displayName||currentUser?.displayName||currentUser?.email?.split("@")[0]||"Friend";
+  const profileArtwork=state.archive.find(item=>item.id===state.profile.profileBackgroundArtworkId&&item.kind==="palette-artwork"&&typeof item.svg==="string");
   const {text:dailyAffirmation,category:affirmationCategory}=todayAffirmation();
   const profileAffirmation=archetype?.name?.includes("The Quiet Fighter")
     ? "I can make my environment support the way I want to feel. I will offer myself the understanding I deserve."
@@ -2149,6 +2663,7 @@ function renderProfile() {
   routeContent.innerHTML = `<a class="profile-brand" href="#home"><img src="logo.png" alt=""><span>Mawaysu</span></a>
     <header class="profile-page-heading"><h1>Your Profile</h1></header>
     <section class="profile-layout profile-video-layout">
+      ${profileArtwork?`<img class="profile-artwork-backdrop" aria-hidden="true" alt="" src="data:image/svg+xml,${encodeURIComponent(profileArtwork.svg)}">`:""}
       <article class="profile-editor panel">
         <div class="profile-photo-stage" id="profileAvatar">
             <img id="profileAvatarImage" alt="" ${state.profile.avatarUrl?"":"hidden"} />
@@ -2195,6 +2710,12 @@ function renderProfile() {
             <button class="secondary-button" id="profileTodayAffirmationBtn" type="button">Today's affirmation</button>
           </div>
         </article>
+        <article class="profile-result-card profile-artwork-settings">
+          <h2>Profile artwork</h2>
+          <p id="profileArtworkBackgroundStatus">${profileArtwork?"Your saved artwork is shown behind this profile.":"Choose a generated colour artwork to use as a private profile background."}</p>
+          ${profileArtwork?`<img id="profileArtworkBackgroundPreview" class="profile-artwork-settings-preview" alt="Your current profile artwork" src="data:image/svg+xml,${encodeURIComponent(profileArtwork.svg)}">`:""}
+          <button id="clearProfileBackgroundBtn" class="text-button" type="button" ${profileArtwork?"":"disabled"}>Clear profile background</button>
+        </article>
         ${archetype?`<article class="profile-result-card profile-archetype-card"><h2>Archetype</h2><p><strong>${escapeHtml(archetype.name||"Archetype")}</strong><br>${escapeHtml(archetype.desc||"Explore the full interpretation and its reflective questions.")}</p>${stored.length>1?`<h3>Other patterns to reflect on</h3><div class="archetype-alternates">${stored.slice(1).map(item=>`<div><strong>${escapeHtml(item.name||"")}</strong><p>${escapeHtml(item.desc||"")}</p></div>`).join("")}</div>`:""}<a class="text-button" href="${appAnalysisRoute("resultPage")}">View full archetype reveal →</a></article>`:`<article class="profile-result-card profile-archetype-card"><h2>Archetype</h2><p>No archetype saved yet.</p><a class="text-button" href="#assessment">Take the quiz →</a></article>`}
         ${renderInlineColorAnalysis(score,archetype)}
         <article class="profile-result-card"><h2>Room Analysis</h2>${archetype?`<p><strong>${escapeHtml(archetype.name||"")}</strong><br>${escapeHtml(archetype.desc||"")}</p>`:`<p>No room guidance available yet.</p>`}<a class="text-button" href="${appAnalysisRoute("roomAnalysisPage")}">View full room analysis →</a>${state.rooms.length?`<h3>Your saved room concepts</h3><div class="saved-profile-rooms">${state.rooms.map(room=>`<p><strong>${escapeHtml(room.name||room.title||"Room concept")}</strong>${room.style?` · ${escapeHtml(room.style)}`:""}</p>`).join("")}</div>`:""}</article>
@@ -2229,6 +2750,17 @@ function renderProfile() {
   $("profileDeleteResultsBtn").addEventListener("click",deleteAssessmentResults);
   $("profileDeleteAccountBtn").addEventListener("click",deleteAccount);
   $("profileTodayAffirmationBtn").addEventListener("click",()=>$("profileDailyAffirmation").scrollIntoView({behavior:"smooth",block:"center"}));
+  $("clearProfileBackgroundBtn").addEventListener("click",async()=>{
+    try{
+      await saveDocument("profile","main",{profileBackgroundArtworkId:null});
+      state.profile={...state.profile,profileBackgroundArtworkId:null};
+      document.querySelector(".profile-artwork-backdrop")?.remove();
+      $("profileArtworkBackgroundPreview")?.remove();
+      $("profileArtworkBackgroundStatus").textContent="Your profile background has been cleared.";
+      $("clearProfileBackgroundBtn").disabled=true;
+      toast("Profile background cleared");
+    }catch(error){toast("Could not clear the profile background: "+error.message);}
+  });
   $("showProfileAffirmationBtn").addEventListener("click",()=>location.hash="connections");
   renderProfileWritingTab(profileWritingTab);
   document.querySelectorAll("[data-profile-writing-tab]").forEach(button=>button.addEventListener("click",()=>renderProfileWritingTab(button.dataset.profileWritingTab)));
@@ -2745,7 +3277,7 @@ function renderSpaces() {
   routeContent.innerHTML=`${pageHeading("Your physical environment","Spaces","Practical design ideas for renters, shared homes, small rooms, and different budgets.")}`
     +`<section class="panel"><h2>Room concept</h2><form id="roomForm" class="room-form"><label>Room type<select id="roomType"><option>Bedroom</option><option>Study</option><option>Living room</option><option>Kitchen</option><option>Shared space</option></select></label><label>Approximate dimensions<input id="roomSize" placeholder="e.g. 4 × 3 metres"></label><label>Natural light<select id="roomLight"><option>Low</option><option>Moderate</option><option>Bright</option></select></label><label>Preferred atmosphere<select id="roomAtmosphere"><option>Calm</option><option>Focused</option><option>Social</option><option>Restful</option></select></label><label>Budget range<select id="roomBudget"><option>Low cost</option><option>Mid range</option><option>Flexible</option></select></label><label>Key need<input id="roomNeed" placeholder="Storage, accessibility, quiet..."></label></form><button id="saveRoomBtn" class="primary-button" style="margin-top:16px">Save room concept</button><div id="roomResult" class="room-result"></div></section>`;
   $("saveRoomBtn").addEventListener("click",async()=>{
-    const data={id:crypto.randomUUID(),type:$("roomType").value,size:$("roomSize").value,light:$("roomLight").value,atmosphere:$("roomAtmosphere").value,budget:$("roomBudget").value,need:$("roomNeed").value,updated:Date.now()};
+    const data={id:crypto.randomUUID(),type:$("roomType").value,size:$("roomSize").value,light:$("roomLight").value,atmosphere:$("roomAtmosphere").value,budget:$("roomBudget").value,need:$("roomNeed").value,colors:[...roomColors],updated:Date.now()};
     try{await saveDocument("rooms",data.id,data);state.rooms.push(data);renderRoomResult(data);toast("Room concept saved");}
     catch(error){console.error("Could not save the room concept.",error);}
   });
@@ -2995,7 +3527,20 @@ function renderGrowth() {
 function renderArchive() {
   routeContent.innerHTML=`${pageHeading("Your personal universe","My Archive","Saved affirmations, ideas, memories, and completed work.")}<div class="toolbar"><input id="archiveSearch" type="search" placeholder="Search archive"></div><section id="archiveGrid" class="archive-grid"></section>`;
   $("archiveSearch").addEventListener("input",renderItems);renderItems();
-  function renderItems(){const q=$("archiveSearch").value.toLowerCase();const items=[...state.archive,...state.captured.map(x=>({...x,title:"Captured idea",kind:"idea"})),...state.rooms.map(x=>({...x,title:`${x.type} room concept`,kind:"room"}))].filter(i=>`${i.title||i.text||""} ${i.body||""} ${i.poll?.question||""} ${i.category||i.kind||""}`.toLowerCase().includes(q));$("archiveGrid").innerHTML=items.length?items.map(i=>`<article class="archive-item"><p class="eyebrow">${escapeHtml(i.category||i.kind||"Saved")}</p><h3>${escapeHtml(i.title||i.text||"Saved item")}</h3>${i.body?`<p>${escapeHtml(i.body)}</p>`:""}${i.poll?`<p><strong>Poll:</strong> ${escapeHtml(i.poll.question)} · ${i.poll.options.map(escapeHtml).join(" / ")}</p>`:""}</article>`).join(""):`<article class="panel"><h2>Nothing saved yet</h2><p>Affirmations, room concepts, and quick captures will appear here.</p></article>`;}
+  function renderItems(){
+    const q=$("archiveSearch").value.toLowerCase();
+    const items=[...state.archive,...state.captured.map(x=>({...x,title:"Captured idea",kind:"idea"})),...state.rooms.map(x=>({...x,title:`${x.type} room concept`,kind:"room"}))]
+      .filter(item=>`${item.title||item.text||""} ${item.body||""} ${item.poll?.question||""} ${item.category||item.kind||""}`.toLowerCase().includes(q));
+    $("archiveGrid").innerHTML=items.length?items.map(item=>{
+      const colors=Array.isArray(item.colors)?item.colors.filter(color=>parseHexColor(color)):[];
+      const colorMarkup=item.color&&parseHexColor(item.color)
+        ?`<div class="archive-item-colours"><span style="--swatch-color:${escapeHtml(item.color)}"></span></div>`
+        :colors.length?`<div class="archive-item-colours" aria-label="Saved palette">${colors.map(color=>`<span style="--swatch-color:${escapeHtml(color)}"></span>`).join("")}</div>`:"";
+      const artworkMarkup=item.kind==="palette-artwork"&&typeof item.svg==="string"
+        ?`<img class="archive-artwork-preview" alt="Saved ${escapeHtml(item.style||"")} palette artwork" src="data:image/svg+xml,${encodeURIComponent(item.svg)}">`:"";
+      return `<article class="archive-item"><p class="eyebrow">${escapeHtml(item.category||item.kind||"Saved")}</p><h3>${escapeHtml(item.title||item.text||"Saved item")}</h3>${colorMarkup}${artworkMarkup}${item.body?`<p>${escapeHtml(item.body)}</p>`:""}${item.poll?`<p><strong>Poll:</strong> ${escapeHtml(item.poll.question)} · ${item.poll.options.map(escapeHtml).join(" / ")}</p>`:""}</article>`;
+    }).join(""):`<article class="panel"><h2>Nothing saved yet</h2><p>Affirmations, room concepts, and quick captures will appear here.</p></article>`;
+  }
 }
 
 const renderers={home:renderHome,discover:renderDiscover,profile:renderProfile,learn:renderLearn,connections:renderConnections,journal:renderJournal,create:renderCreate,spaces:renderSpaces,growth:renderGrowth,archive:renderArchive,assessment:renderAssessment,quiz:renderQuiz,archetype:renderArchetypeResult,"color-analysis":renderColorAnalysisPage,"room-analysis":renderRoomAnalysisPage};
