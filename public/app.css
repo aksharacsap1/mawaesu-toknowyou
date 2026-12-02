@@ -92,6 +92,9 @@ body.dark .lesson-meta span{background:#405b4d;color:#f4f4e9}
 body.dark .lesson-aside{background:#33473d}
 body.dark .related-topic{color:#eff5ef;border-color:#56675d}
 .date-line{font-size:.82rem;text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}
+.daily-streak{display:flex;align-items:baseline;gap:12px;width:fit-content;margin:-8px 0 18px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+.daily-streak strong{font-family:var(--serif);font-size:1.05rem}
+.daily-streak small{color:var(--muted);font-size:.76rem;text-transform:lowercase}
 .hero-grid{display:grid;grid-template-columns:1.55fr 1fr;gap:18px}
 .affirmation-card,.panel{background:var(--paper);border:1px solid var(--line);box-shadow:var(--shadow)}
 .affirmation-card{min-height:280px;padding:38px;display:flex;flex-direction:column;justify-content:space-between;background:linear-gradient(135deg,#fffdf7 10%,#f3d9b8 72%,#ead1c1)}
@@ -487,6 +490,9 @@ body.large-text{font-size:18px}
   .color-heading{display:block}.color-palette{gap:5px}.color-swatch{min-height:72px}
   .poll-option-inputs{grid-template-columns:1fr}.community-note-header time{max-width:110px}
   .community-comment-form{grid-template-columns:1fr}.community-composer-actions{align-items:flex-start;flex-direction:column}
+}
+@media(max-width:600px){
+  .daily-streak{align-items:flex-start;flex-direction:column;gap:3px}
 }
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 

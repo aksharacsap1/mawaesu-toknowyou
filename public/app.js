@@ -216,6 +216,23 @@ function localDateKey(date = new Date()) {
   const d = String(date.getDate()).padStart(2,"0");
   return `${y}-${m}-${d}`;
 }
+function previousLocalDateKey(dateKey) {
+  const date=new Date(`${dateKey}T12:00:00`);
+  if(Number.isNaN(date.getTime()))return null;
+  date.setDate(date.getDate()-1);
+  return localDateKey(date);
+}
+function nextWritingStreak(profile,today=localDateKey()) {
+  const rawCount=Number(profile.writingStreakCount);
+  const previousCount=Number.isInteger(rawCount)&&rawCount>0?rawCount:0;
+  if(profile.writingActivityDate===today)return Math.max(previousCount,1);
+  return profile.writingActivityDate===previousLocalDateKey(today)?previousCount+1:1;
+}
+function currentWritingStreak(profile,today=localDateKey()) {
+  const rawCount=Number(profile.writingStreakCount);
+  const count=Number.isInteger(rawCount)&&rawCount>0?rawCount:0;
+  return profile.writingActivityDate===today||profile.writingActivityDate===previousLocalDateKey(today)?count:0;
+}
 function dailyIndex(list, seed = localDateKey()) {
   let hash = 0;
   for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
@@ -261,16 +278,60 @@ function toast(message) {
   const el = $("toast"); el.textContent = message; el.classList.add("show");
   clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove("show"), 2800);
 }
+function hasSavedContent(value) {
+  if(typeof value==="string")return Boolean(value.trim());
+  if(Array.isArray(value))return value.some(hasSavedContent);
+  if(value&&typeof value==="object"){
+    return Object.entries(value).some(([key,child])=>
+      !["id","createdAt","updatedAt","date","completed"].includes(key)&&hasSavedContent(child)
+    );
+  }
+  return false;
+}
 function pathFor(type, id) { return doc(db, "users", currentUser.uid, type, id); }
 async function saveDocument(type, id, data) {
   if (!currentUser) throw new Error("Sign in to save changes.");
+  const userId=currentUser.uid;
   try {
     const target = type === "profile"
-      ? doc(db, "users", currentUser.uid)
-      : pathFor(type, id);
+      ? doc(db, "users", userId)
+      : doc(db, "users", userId, type, id);
     await setDoc(target, { ...data, updatedAt: serverTimestamp() }, { merge:true });
   }
   catch (error) { toast("Could not save: " + error.message); throw error; }
+  if(hasSavedContent(data)){
+    try { await recordDailyWritingActivity(userId); }
+    catch(error) {
+      console.error("Your content was saved, but the daily writing streak could not be updated.",error);
+      toast("Saved, but the daily streak could not be updated: "+error.message);
+    }
+  }
+}
+async function recordDailyWritingActivity(userId=currentUser?.uid) {
+  if(!userId)throw new Error("Sign in to update your daily streak.");
+  const today=localDateKey();
+  if(state.profile.writingActivityDate===today)return;
+  const profileRef=doc(db,"users",userId);
+  let writingStreakCount=1;
+  await runTransaction(db,async transaction=>{
+    const snapshot=await transaction.get(profileRef);
+    const profile=snapshot.exists()?snapshot.data():{};
+    writingStreakCount=nextWritingStreak(profile,today);
+    transaction.set(profileRef,{
+      writingActivityDate:today,
+      writingStreakCount,
+      updatedAt:serverTimestamp()
+    },{merge:true});
+  });
+  if(currentUser?.uid!==userId||activeStateUserId!==userId)return;
+  state.profile={...state.profile,writingActivityDate:today,writingStreakCount};
+  updateWritingStreakDisplay();
+}
+function updateWritingStreakDisplay() {
+  const display=$("dailyWritingStreak");
+  if(!display)return;
+  const streak=currentWritingStreak(state.profile);
+  display.textContent=`${streak} day${streak===1?"":"s"} streak`;
 }
 async function deleteDocument(type, id) {
   if (!currentUser) throw new Error("Sign in to delete saved items.");
@@ -434,6 +495,7 @@ function pageHeading(eyebrow,title,description) {
 
 function renderHome() {
   const today=localDateKey();
+  const writingStreak=currentWritingStreak(state.profile,today);
   const date = new Intl.DateTimeFormat("en",{weekday:"long",month:"long",day:"numeric"}).format(new Date());
   const [affirmation,category] = affirmations[dailyIndex(affirmations)];
   const reflection = reflections[dailyIndex(reflections)];
@@ -443,6 +505,7 @@ function renderHome() {
   routeContent.innerHTML = `
     <div class="date-line">${escapeHtml(date)}</div>
     ${pageHeading("Daily companion",`Good ${new Date().getHours()<12?"morning":new Date().getHours()<18?"afternoon":"evening"}, ${escapeHtml(name.split(" ")[0])}.`,"")}
+    <aside class="daily-streak" aria-label="Daily writing streak"><strong id="dailyWritingStreak">${writingStreak} day${writingStreak===1?"":"s"} streak</strong><small>saving a little writing or something you made counts</small></aside>
     <section class="hero-grid">
       <article class="affirmation-card">
         <div><p class="eyebrow">${category} · Today</p><blockquote>“${escapeHtml(affirmation)}”</blockquote></div>
@@ -598,6 +661,7 @@ function bindCommunityNoteComposer() {
 
 async function publishCommunityNote(event) {
   event.preventDefault();
+  const authorId=currentUser.uid;
   const error = $("communityNoteError");
   const title = $("communityNoteTitle").value.trim();
   const body = $("communityNoteBody").value.trim();
@@ -623,7 +687,7 @@ async function publishCommunityNote(event) {
     const noteRef = doc(collection(db, "publicNotes"));
     const displayName = state.profile.displayName || currentUser.displayName || currentUser.email?.split("@")[0] || "Mawaysu member";
     const note = {
-      authorId: currentUser.uid,
+      authorId,
       displayName,
       username: state.profile.publicHandle || "",
       title,
@@ -633,6 +697,12 @@ async function publishCommunityNote(event) {
     };
     if (pollOpen) note.poll = { question, options };
     await setDoc(noteRef, note);
+    let streakUpdated=true;
+    try { await recordDailyWritingActivity(authorId); }
+    catch(streakError) {
+      streakUpdated=false;
+      console.error("Your note was published, but the daily writing streak could not be updated.",streakError);
+    }
     $("communityNoteForm").reset();
     $("communityPollDetails").open = false;
     document.querySelectorAll("[data-poll-option]").forEach((input,index) => {
@@ -643,7 +713,7 @@ async function publishCommunityNote(event) {
     communityNotesCursor = null;
     communityNotesHaveMore = true;
     await loadCommunityNotes(true);
-    toast("Note published");
+    toast(streakUpdated?"Note published":"Note published, but the daily streak could not be updated.");
   } catch (error) {
     $("communityNoteError").textContent = "Could not publish your note: " + error.message;
   } finally {
@@ -990,6 +1060,7 @@ async function loadCommunityNoteComments(note) {
 
 async function submitCommunityComment(event) {
   event.preventDefault();
+  const authorId=currentUser.uid;
   const form = event.currentTarget;
   const noteId = form.dataset.communityCommentForm;
   const input = form.elements.comment;
@@ -997,21 +1068,28 @@ async function submitCommunityComment(event) {
   if (!text || text.length > 500) return;
   const button = form.querySelector("button");
   button.disabled = true;
+  let streakUpdated=true;
   try {
     const commentRef = doc(collection(db, "publicNotes", noteId, "comments"));
     await setDoc(commentRef, {
-      authorId:currentUser.uid,
+      authorId,
       displayName:state.profile.displayName || currentUser.displayName || currentUser.email?.split("@")[0] || "Mawaysu member",
       username:state.profile.publicHandle || "",
       text,
       createdAt:serverTimestamp()
     });
+    try { await recordDailyWritingActivity(authorId); }
+    catch(streakError) {
+      streakUpdated=false;
+      console.error("Your comment was saved, but the daily writing streak could not be updated.",streakError);
+    }
     const note = communityNotes.find(item => item.id === noteId);
     if (note) {
       note.commentCount += 1;
       note.commentsLoaded = false;
       await loadCommunityNoteComments(note);
     }
+    if(!streakUpdated)toast("Comment saved, but the daily streak could not be updated.");
   } catch (error) {
     toast("Could not add your comment: " + error.message);
   } finally {
@@ -1536,6 +1614,7 @@ async function completeAssessment() {
     renderQuiz();
     return;
   }
+  const userId=currentUser.uid;
   quizScore=quizAnswers.reduce((total,value)=>total+(Number.isInteger(value)?value:0),0);
   const score=Math.round(quizScore/(assessmentQuestions.length*3)*100);
   const archetype=assessmentArchetypes.reduce((closest,item,index)=>{
@@ -1550,12 +1629,18 @@ async function completeAssessment() {
   quizIndex=0;
   quizAnswers=[];
   quizScore=0;
+  let resultSaved=false;
   try{
-    await setDoc(doc(db,"users",currentUser.uid),{
+    await setDoc(doc(db,"users",userId),{
       archetypeTopThree,archetypeScore:String(score),onboardingComplete:true,updatedAt:serverTimestamp()
     },{merge:true});
+    resultSaved=true;
   }catch(error){
     toast("Your result is ready, but could not be saved to your account: "+error.message);
+  }
+  if(resultSaved){
+    try { await recordDailyWritingActivity(userId); }
+    catch(error) { console.error("Your assessment result was saved, but the daily writing streak could not be updated.",error); }
   }
   location.hash="archetype";
 }
