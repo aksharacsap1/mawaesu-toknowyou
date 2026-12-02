@@ -28,7 +28,7 @@ Charitha Sai Akshara Pokuri
 
 ## Usage
 
-Mawaysu is hosted at [mawaysu.web.app](https://mawaysu.web.app/), its only configured public site. The GitHub Actions workflow deploys the static site in `public/` to Firebase Hosting after a push to `main`, using the existing Firebase project and data.
+Mawaysu is hosted at [mawaysu.web.app](https://mawaysu.web.app/), its only configured public site. The public root page is crawlable without JavaScript, and `/login` opens the existing sign-in or account-creation flow while authenticated visitors continue to their dashboard. The GitHub Actions workflow deploys the static site in `public/` to Firebase Hosting after a push to `main`, using the existing Firebase project and data.
 
 The interface uses the supplied Mawaysu logo and a dark-plum celestial theme by default. Profile settings can switch to light or system themes and enable larger text, higher contrast, or reduced motion.
 

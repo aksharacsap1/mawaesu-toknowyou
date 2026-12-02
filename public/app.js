@@ -31,6 +31,9 @@ const db = getFirestore(app);
 const $ = (id) => document.getElementById(id);
 const systemThemePreference=matchMedia("(prefers-color-scheme:dark)");
 const incomingParams=new URLSearchParams(location.search);
+const isLoginPath=()=>location.pathname.replace(/\/+$/,"")==="/login";
+const isPublicLandingPath=()=>["/","/index.html"].includes(location.pathname)
+  &&(!location.hash||location.hash==="#home");
 const legacyRouteAliases={
   openingPage:"assessment",assessmentPage:"assessment",quizPage:"quiz",
   resultPage:"archetype",archetypePage:"archetype",colorPage:"color-analysis",
@@ -3683,7 +3686,7 @@ async function restoreAuthenticatedApp(user) {
     activeStateUserId=user.uid;
   }
   currentUser=user;
-  $("authView").hidden=true;$("appView").hidden=true;
+  $("publicLanding").hidden=true;$("authView").hidden=true;$("appView").hidden=true;
   $("loadingScreen").hidden=false;
   $("loadingMessage").textContent="Restoring your space...";
   $("loadingError").hidden=true;
@@ -3717,8 +3720,12 @@ onAuthStateChanged(auth,async(user)=>{
     resetUserSessionState();
     $("loadingScreen").hidden=true;
     $("appView").hidden=true;
-    $("authView").hidden=false;
-    authMode("login");
+    const showLanding=isPublicLandingPath();
+    $("publicLanding").hidden=!showLanding;
+    $("authView").hidden=showLanding;
+    if(!showLanding){
+      authMode(isLoginPath()&&incomingParams.get("mode")==="signup"?"signup":"login");
+    }
     return;
   }
   await restoreAuthenticatedApp(user);

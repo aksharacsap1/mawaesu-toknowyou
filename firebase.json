@@ -72,6 +72,12 @@
         ]
       }
     ],
+    "rewrites": [
+      {
+        "source": "/login",
+        "destination": "/index.html"
+      }
+    ],
     "redirects": [
       {
         "source": "/legacy.html",

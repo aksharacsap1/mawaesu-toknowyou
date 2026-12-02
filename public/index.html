@@ -3,8 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Mawaysu | To know you, Be you.</title>
-  <meta name="description" content="To know you, Be you. Reflect, learn, create, and explore your world at your own pace with Mawaysu." />
+  <title>Mawaysu | Personal Growth, Journaling &amp; Creative Reflection</title>
+  <meta name="description" content="Discover yourself through reflection, learning, journaling, creativity, thoughtful connections, room design, and flexible personal growth with Mawaysu." />
+  <meta name="robots" content="index,follow" />
+  <link rel="canonical" href="https://mawaysu.web.app/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Mawaysu" />
+  <meta property="og:title" content="Mawaysu | Personal Growth, Journaling &amp; Creative Reflection" />
+  <meta property="og:description" content="Discover yourself through reflection, learning, journaling, creativity, thoughtful connections, room design, and flexible personal growth with Mawaysu." />
+  <meta property="og:url" content="https://mawaysu.web.app/" />
+  <meta property="og:image" content="https://mawaysu.web.app/logo.png" />
+  <meta name="twitter:card" content="summary" />
   <meta name="theme-color" content="#260018" />
   <link rel="icon" type="image/png" href="logo.png" />
   <link rel="manifest" href="manifest.json" />
@@ -12,7 +21,48 @@
   <link rel="stylesheet" href="app.css" />
 </head>
 <body class="dark">
-  <div id="loadingScreen" class="loading-screen" role="status" aria-live="polite">
+  <div id="publicLanding" class="public-landing">
+    <header class="public-nav">
+      <a class="public-brand" href="/" aria-label="Mawaysu home">
+        <img src="logo.png" alt="" /><span>Mawaysu</span>
+      </a>
+      <nav class="public-account-actions" aria-label="Account">
+        <a class="secondary-button" href="/login">Sign In</a>
+        <a class="primary-button" href="/login?mode=signup">Create Account</a>
+      </nav>
+    </header>
+    <main class="public-main">
+      <section class="public-hero" aria-labelledby="publicHeroTitle">
+        <p class="eyebrow">Know yourself. Understand your world.</p>
+        <h1 id="publicHeroTitle">A space to discover, learn, and become.</h1>
+        <p>Mawaysu brings reflection, curiosity, creativity, and everyday growth together—so you can explore who you are and shape a life that feels meaningful to you, at your own pace.</p>
+        <div class="public-hero-actions">
+          <a class="primary-button" href="/login?mode=signup">Create Account</a>
+          <a class="secondary-button" href="/login">Sign In</a>
+        </div>
+        <p class="public-privacy-note">A personal space for exploration, not diagnosis or pressure.</p>
+      </section>
+      <section class="public-features" aria-labelledby="publicFeaturesTitle">
+        <p class="eyebrow">One connected experience</p>
+        <h2 id="publicFeaturesTitle">Explore the parts of life that make you, you.</h2>
+        <p class="public-features-intro">Choose what is useful to you. There is no single right path, required pace, or definition of growth.</p>
+        <div class="public-feature-grid">
+          <article class="public-feature-card"><span aria-hidden="true">◎</span><h3>Discover</h3><p>Reflect on your interests and perspectives with gentle self-exploration tools.</p></article>
+          <article class="public-feature-card"><span aria-hidden="true">◇</span><h3>Learn</h3><p>Follow questions across psychology, culture, creativity, and other fields of curiosity.</p></article>
+          <article class="public-feature-card"><span aria-hidden="true">♡</span><h3>Connections</h3><p>Share thoughtful affirmations and build considerate connections at your own pace.</p></article>
+          <article class="public-feature-card"><span aria-hidden="true">✎</span><h3>Journal</h3><p>Keep private reflections and revisit the thoughts you choose to save.</p></article>
+          <article class="public-feature-card"><span aria-hidden="true">✦</span><h3>Create</h3><p>Write, experiment, and develop creative projects in your own words.</p></article>
+          <article class="public-feature-card"><span aria-hidden="true">▦</span><h3>Spaces</h3><p>Explore colour, room design, and environments that fit your needs and preferences.</p></article>
+          <article class="public-feature-card"><span aria-hidden="true">↗</span><h3>My Growth</h3><p>Plan intentions and goals flexibly, without shame-based streaks or pressure.</p></article>
+        </div>
+      </section>
+    </main>
+    <footer class="public-footer">
+      <span>Mawaysu</span>
+      <span>Know yourself. Understand your world. Become who you choose to be.</span>
+    </footer>
+  </div>
+  <div id="loadingScreen" class="loading-screen" role="status" aria-live="polite" hidden>
     <img src="logo.png" alt="" />
     <p id="loadingMessage">Restoring your space...</p>
     <p id="loadingError" class="form-error" role="alert" hidden></p>
