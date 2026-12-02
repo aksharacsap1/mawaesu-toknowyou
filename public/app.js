@@ -1789,7 +1789,15 @@ function renderColorAnalysisPage() {
       </details>
       <details class="colour-intelligence panel">
         <summary><span><p class="eyebrow">Algorithmic composition</p><strong>Generative Colour Artwork</strong></span><span class="field-note">Uses the actual ten-colour palette</span></summary>
-        <label for="artworkStyle">Composition style<select id="artworkStyle"><option>Geometric</option><option>Organic</option><option>Abstract</option><option>Minimalist</option><option>Fluid</option><option>Layered</option><option>Architectural</option></select></label>
+        <div class="composer-controls artwork-controls">
+          <label for="artworkStyle">Composition style<select id="artworkStyle"><option>Geometric</option><option>Organic</option><option>Abstract</option><option>Minimalist</option><option>Fluid</option><option>Layered</option><option>Architectural</option></select></label>
+          <label for="artworkShape">Artwork shape<select id="artworkShape"><option>Circle</option><option>Oval</option><option>Rounded square</option><option>Diamond</option><option>Hexagon</option><option>Arch</option><option>Star</option></select></label>
+          <label for="artworkGradientStart">Background gradient · start<input id="artworkGradientStart" type="color" value="${paletteColors[0]}"></label>
+          <label for="artworkGradientEnd">Background gradient · end<input id="artworkGradientEnd" type="color" value="${paletteColors[1]}"></label>
+          <label for="artworkGradientAngle">Gradient direction<select id="artworkGradientAngle"><option value="110" selected>Diagonal · 110°</option><option value="0">Vertical</option><option value="45">Diagonal · 45°</option><option value="90">Horizontal</option><option value="135">Diagonal · 135°</option></select></label>
+        </div>
+        <div id="artworkGradientPreview" class="composer-gradient-preview artwork-gradient-preview" role="img" aria-label="Artwork background gradient preview"></div>
+        <p class="field-note">The composition is clipped to your chosen shape. Pick gradient colours from your palette or choose any colours.</p>
         <button id="generatePaletteArtwork" class="secondary-button" type="button">Generate another composition</button><div id="paletteArtworkPreview" class="palette-artwork-preview"></div>
         <div class="composer-actions"><button id="savePaletteArtwork" class="secondary-button" type="button">Save artwork to My Archive</button><button id="downloadPaletteArtwork" class="text-button" type="button">Download SVG</button><button id="setArtworkProfileBackground" class="text-button" type="button">Use as profile background</button></div>
         <p class="field-note">Compositions are generated locally in your browser. Profile artwork is private and can be changed or cleared from Profile.</p>
@@ -1966,13 +1974,37 @@ function renderColorAnalysisPage() {
   let artworkSequence=0,artworkSvg="",artworkId="";
   const renderArtwork=()=>{
     artworkSequence++;
-    artworkSvg=makePaletteArtwork(paletteColors,$("artworkStyle").value,artworkSequence);
+    const shape=$("artworkShape").value;
+    const gradient={
+      start:$("artworkGradientStart").value,
+      end:$("artworkGradientEnd").value,
+      angle:Number($("artworkGradientAngle").value)
+    };
+    artworkSvg=makePaletteArtwork(paletteColors,$("artworkStyle").value,shape,artworkSequence,gradient);
     artworkId=`palette-artwork-${crypto.randomUUID()}`;
+    $("artworkGradientPreview").style.backgroundImage=`linear-gradient(${gradient.angle}deg,${gradient.start},${gradient.end})`;
+    $("artworkGradientPreview").setAttribute("aria-label",`Artwork background gradient from ${gradient.start} to ${gradient.end}`);
     $("paletteArtworkPreview").innerHTML=artworkSvg;
   };
-  const createArtworkItem=()=>({id:artworkId,title:`${palette.title} · ${$("artworkStyle").value} composition`,kind:"palette-artwork",style:$("artworkStyle").value,colors:paletteColors,svg:artworkSvg,createdAt:Date.now(),body:`Locally generated ${$("artworkStyle").value.toLowerCase()} artwork using the ${palette.title} palette.`});
+  const createArtworkItem=()=>({
+    id:artworkId,
+    title:`${palette.title} · ${$("artworkStyle").value} ${$("artworkShape").value} composition`,
+    kind:"palette-artwork",
+    style:$("artworkStyle").value,
+    shape:$("artworkShape").value,
+    backgroundGradient:{
+      start:$("artworkGradientStart").value,
+      end:$("artworkGradientEnd").value,
+      angle:Number($("artworkGradientAngle").value)
+    },
+    colors:paletteColors,
+    svg:artworkSvg,
+    createdAt:Date.now(),
+    body:`Locally generated ${$("artworkStyle").value.toLowerCase()} artwork clipped to a ${$("artworkShape").value.toLowerCase()} shape, using the ${palette.title} palette.`
+  });
   $("generatePaletteArtwork").addEventListener("click",renderArtwork);
-  $("artworkStyle").addEventListener("change",renderArtwork);
+  ["artworkGradientStart","artworkGradientEnd"].forEach(id=>$(id).addEventListener("input",renderArtwork));
+  ["artworkStyle","artworkShape","artworkGradientAngle"].forEach(id=>$(id).addEventListener("change",renderArtwork));
   renderArtwork();
   $("savePaletteArtwork").addEventListener("click",async()=>{
     const item=createArtworkItem();
@@ -2432,9 +2464,29 @@ function composeColorHarmony(baseColor,mode,saturationScale=1,lightnessShift=0) 
   }));
 }
 
-function makePaletteArtwork(colors,style,seed) {
+function makePaletteArtwork(colors,style,shape,seed,background) {
   const safeColors=colors.filter(color=>parseHexColor(color));
   if(safeColors.length<3)throw new Error("Artwork needs at least three valid palette colours.");
+  if(!["Geometric","Organic","Abstract","Minimalist","Fluid","Layered","Architectural"].includes(style)){
+    throw new RangeError("Choose a supported artwork style.");
+  }
+  if(!parseHexColor(background?.start)||!parseHexColor(background?.end)||!Number.isFinite(background.angle)||background.angle<0||background.angle>360){
+    throw new TypeError("Artwork backgrounds need two valid HEX colours and a supported gradient angle.");
+  }
+  const starPoints=Array.from({length:10},(_,index)=>{
+    const angle=-Math.PI/2+index*Math.PI/5,radius=index%2===0?280:120;
+    return `${420+Math.cos(angle)*radius},${300+Math.sin(angle)*radius}`;
+  }).join(" ");
+  const shapeMarkup={
+    Circle:`<circle cx="420" cy="300" r="280"/>`,
+    Oval:`<ellipse cx="420" cy="300" rx="390" ry="260"/>`,
+    "Rounded square":`<rect x="140" y="20" width="560" height="560" rx="96"/>`,
+    Diamond:`<polygon points="420,24 800,300 420,576 40,300"/>`,
+    Hexagon:`<polygon points="420,20 760,180 760,420 420,580 80,420 80,180"/>`,
+    Arch:`<path d="M120 580V300A300 300 0 0 1 720 300V580Z"/>`,
+    Star:`<polygon points="${starPoints}"/>`
+  }[shape];
+  if(!shapeMarkup)throw new RangeError("Choose a supported artwork shape.");
   let hash=0;
   for(const char of `${style}:${seed}`)hash=(hash*31+char.charCodeAt(0))>>>0;
   const shapes=safeColors.map((color,index)=>{
@@ -2448,7 +2500,10 @@ function makePaletteArtwork(colors,style,seed) {
     if(style==="Abstract")return `<rect x="${x-size}" y="${y-size*.65}" width="${size*2}" height="${size*1.3}" transform="rotate(${next%80-40} ${x} ${y})" rx="${next%18}" fill="${color}" opacity=".7"/>`;
     return `<polygon points="${x},${y-size} ${x+size},${y} ${x},${y+size} ${x-size},${y}" fill="${color}" opacity=".76"/>`;
   }).join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 600" role="img" aria-label="${escapeHtml(style)} artwork generated from your palette"><defs><linearGradient id="palette-art-bg" x2="1" y2="1"><stop stop-color="${safeColors[0]}"/><stop offset="1" stop-color="${safeColors[1]}"/></linearGradient></defs><rect width="840" height="600" fill="url(#palette-art-bg)"/>${shapes}<path d="M0 500Q210 430 420 520T840 490V600H0Z" fill="${safeColors[2]}" opacity=".35"/></svg>`;
+  const radians=(background.angle-90)*Math.PI/180;
+  const dx=Math.cos(radians)*.5,dy=Math.sin(radians)*.5;
+  const gradientId=`palette-art-bg-${seed}`,clipId=`palette-art-clip-${seed}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 600" role="img" aria-label="${escapeHtml(shape.toLowerCase())}-shaped ${escapeHtml(style.toLowerCase())} artwork generated from your palette"><defs><linearGradient id="${gradientId}" x1="${50-dx*100}%" y1="${50-dy*100}%" x2="${50+dx*100}%" y2="${50+dy*100}%"><stop stop-color="${background.start}"/><stop offset="1" stop-color="${background.end}"/></linearGradient><clipPath id="${clipId}" clipPathUnits="userSpaceOnUse">${shapeMarkup}</clipPath></defs><g clip-path="url(#${clipId})"><rect width="840" height="600" fill="url(#${gradientId})"/>${shapes}<path d="M0 500Q210 430 420 520T840 490V600H0Z" fill="${safeColors[2]}" opacity=".35"/></g></svg>`;
 }
 
 function renderAnalysisSwatches(colors,group) {
