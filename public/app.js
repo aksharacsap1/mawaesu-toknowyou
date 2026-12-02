@@ -3582,19 +3582,90 @@ function renderGrowth() {
 function renderArchive() {
   routeContent.innerHTML=`${pageHeading("Your personal universe","My Archive","Saved affirmations, ideas, memories, and completed work.")}<div class="toolbar"><input id="archiveSearch" type="search" placeholder="Search archive"></div><section id="archiveGrid" class="archive-grid"></section>`;
   $("archiveSearch").addEventListener("input",renderItems);renderItems();
+  function archiveValueMarkup(value,depth=0) {
+    if(value===null||value===undefined)return `<span class="archive-empty-value">None</span>`;
+    if(value instanceof Date)return escapeHtml(value.toLocaleString());
+    if(value&&typeof value.toDate==="function")return escapeHtml(value.toDate().toLocaleString());
+    if(Array.isArray(value)){
+      if(!value.length)return `<span class="archive-empty-value">None</span>`;
+      return `<ul class="archive-value-list">${value.slice(0,40).map(item=>`<li>${archiveValueMarkup(item,depth+1)}</li>`).join("")}${value.length>40?`<li>And ${value.length-40} more</li>`:""}</ul>`;
+    }
+    if(typeof value==="object"){
+      const fields=Object.entries(value).slice(0,30);
+      if(!fields.length)return `<span class="archive-empty-value">None</span>`;
+      if(depth>=3)return escapeHtml(fields.map(([key])=>key).join(", "));
+      return `<dl class="archive-value-details">${fields.map(([key,item])=>`<div><dt>${escapeHtml(key.replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]/g," "))}</dt><dd>${archiveValueMarkup(item,depth+1)}</dd></div>`).join("")}</dl>`;
+    }
+    if(typeof value==="boolean")return value?"Yes":"No";
+    return escapeHtml(String(value));
+  }
+  function archiveSavedDate(item) {
+    const value=item.createdAt??item.savedAt??item.timestamp;
+    let date=null;
+    if(value instanceof Date)date=value;
+    else if(value&&typeof value.toDate==="function")date=value.toDate();
+    else if(typeof value==="number"||typeof value==="string")date=new Date(value);
+    return date instanceof Date&&!Number.isNaN(date.getTime())?{label:date.toLocaleString(),datetime:date.toISOString()}:null;
+  }
+  function archiveDetailsMarkup(item) {
+    const hiddenFields=new Set(["id","title","kind","body","text","svg","colors","color","createdAt","savedAt","updatedAt","category"]);
+    const fields=Object.entries(item).filter(([key,value])=>!hiddenFields.has(key)&&value!==undefined);
+    const colors=Array.isArray(item.colors)?item.colors.filter(color=>parseHexColor(color)):[];
+    const singleColor=parseHexColor(item.color)?item.color:null;
+    const detailColors=colors.length?colors:singleColor?[singleColor]:[item.foreground,item.background].filter(color=>parseHexColor(color));
+    const detailPaletteLabel=colors.length?"Saved palette colours":singleColor?"Saved colour":"Saved colour pairing";
+    const savedDate=archiveSavedDate(item);
+    const narrative=[item.body,item.text].filter(value=>typeof value==="string"&&value.trim());
+    return `<div class="archive-item-details">
+      ${narrative.map(text=>`<p>${escapeHtml(text)}</p>`).join("")}
+      ${detailColors.length?`<div class="archive-detail-palette" aria-label="${detailPaletteLabel}">${detailColors.map(color=>`<span><i style="--swatch-color:${escapeHtml(color)}"></i>${escapeHtml(color.toUpperCase())}</span>`).join("")}</div>`:""}
+      ${savedDate?`<p class="archive-saved-date"><strong>Saved</strong> <time datetime="${escapeHtml(savedDate.datetime)}">${escapeHtml(savedDate.label)}</time></p>`:""}
+      ${fields.length?`<dl class="archive-detail-fields">${fields.map(([key,value])=>`<div><dt>${escapeHtml(key.replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]/g," "))}</dt><dd>${archiveValueMarkup(value)}</dd></div>`).join("")}</dl>`:`<p class="field-note">No additional details were saved with this item.</p>`}
+    </div>`;
+  }
   function renderItems(){
     const q=$("archiveSearch").value.toLowerCase();
-    const items=[...state.archive,...state.captured.map(x=>({...x,title:"Captured idea",kind:"idea"})),...state.rooms.map(x=>({...x,title:`${x.type} room concept`,kind:"room"}))]
-      .filter(item=>`${item.title||item.text||""} ${item.body||""} ${item.poll?.question||""} ${item.category||item.kind||""}`.toLowerCase().includes(q));
-    $("archiveGrid").innerHTML=items.length?items.map(item=>{
+    const items=[
+      ...state.archive.map(item=>({item,collection:"archive",displayKind:item.category||item.kind||"Saved"})),
+      ...state.captured.map(item=>({item,collection:"captures",displayTitle:"Captured idea",displayKind:"idea"})),
+      ...state.rooms.map(item=>({item,collection:"rooms",displayTitle:`${item.type||item.name||"Room"} room concept`,displayKind:"room"}))
+    ].filter(({item,displayTitle,displayKind})=>`${displayTitle||item.title||item.text||""} ${item.body||""} ${item.text||""} ${item.poll?.question||""} ${item.category||item.kind||displayKind||""}`.toLowerCase().includes(q));
+    $("archiveGrid").innerHTML=items.length?items.map(({item,collection,displayTitle,displayKind})=>{
+      const title=displayTitle||item.title||item.text||"Saved item";
       const colors=Array.isArray(item.colors)?item.colors.filter(color=>parseHexColor(color)):[];
       const colorMarkup=item.color&&parseHexColor(item.color)
-        ?`<div class="archive-item-colours"><span style="--swatch-color:${escapeHtml(item.color)}"></span></div>`
-        :colors.length?`<div class="archive-item-colours" aria-label="Saved palette">${colors.map(color=>`<span style="--swatch-color:${escapeHtml(color)}"></span>`).join("")}</div>`:"";
+        ?`<span class="archive-item-colours" role="img" aria-label="Saved colour ${escapeHtml(item.color)}"><span style="--swatch-color:${escapeHtml(item.color)}"></span></span>`
+        :colors.length?`<span class="archive-item-colours" role="img" aria-label="Saved palette with ${colors.length} colours">${colors.map(color=>`<span style="--swatch-color:${escapeHtml(color)}"></span>`).join("")}</span>`:"";
       const artworkMarkup=item.kind==="palette-artwork"&&typeof item.svg==="string"
-        ?`<img class="archive-artwork-preview" alt="Saved ${escapeHtml(item.style||"")} palette artwork" src="data:image/svg+xml,${encodeURIComponent(item.svg)}">`:"";
-      return `<article class="archive-item"><p class="eyebrow">${escapeHtml(item.category||item.kind||"Saved")}</p><h3>${escapeHtml(item.title||item.text||"Saved item")}</h3>${colorMarkup}${artworkMarkup}${item.body?`<p>${escapeHtml(item.body)}</p>`:""}${item.poll?`<p><strong>Poll:</strong> ${escapeHtml(item.poll.question)} · ${item.poll.options.map(escapeHtml).join(" / ")}</p>`:""}</article>`;
+        ?`<img class="archive-artwork-preview" alt="Saved ${escapeHtml([item.shape,item.style].filter(Boolean).join(" "))} palette artwork" src="data:image/svg+xml,${encodeURIComponent(item.svg)}">`:"";
+      const summaryText=[item.body,item.text].find(value=>typeof value==="string"&&value.trim())||"";
+      const summaryExcerpt=summaryText.length>180?`${summaryText.slice(0,180)}…`:summaryText;
+      return `<details class="archive-item"><summary><span class="eyebrow">${escapeHtml(displayKind||item.category||item.kind||"Saved")}</span><span class="archive-item-title" role="heading" aria-level="3">${escapeHtml(title)}</span>${colorMarkup}${artworkMarkup}${summaryExcerpt?`<span class="archive-item-excerpt">${escapeHtml(summaryExcerpt)}</span>`:""}<span class="archive-expand-hint">Click to explore</span></summary><div class="archive-item-content">${archiveDetailsMarkup(item)}${item.poll?`<p><strong>Poll:</strong> ${escapeHtml(item.poll.question)} · ${item.poll.options.map(escapeHtml).join(" / ")}</p>`:""}<button type="button" class="secondary-button archive-delete-button" data-archive-delete="${escapeHtml(item.id||"")}" data-archive-collection="${collection}" aria-label="Delete ${escapeHtml(title)} from My Archive">Delete from My Archive</button></div></details>`;
     }).join(""):`<article class="panel"><h2>Nothing saved yet</h2><p>Affirmations, room concepts, and quick captures will appear here.</p></article>`;
+    document.querySelectorAll("[data-archive-delete]").forEach(button=>button.addEventListener("click",async()=>{
+      const collection=button.dataset.archiveCollection,id=button.dataset.archiveDelete,userId=currentUser?.uid;
+      if(!userId||!id){toast("This saved item cannot be deleted right now.");return;}
+      const stateKey={archive:"archive",captures:"captured",rooms:"rooms"}[collection];
+      if(!stateKey){toast("This saved item has an unsupported collection.");return;}
+      button.disabled=true;
+      try{
+        if(collection==="archive"&&state.profile.profileBackgroundArtworkId===id){
+          const batch=writeBatch(db);
+          batch.delete(doc(db,"users",userId,"archive",id));
+          batch.set(doc(db,"users",userId),{profileBackgroundArtworkId:null,updatedAt:serverTimestamp()},{merge:true});
+          await batch.commit();
+          if(currentUser?.uid===userId)state.profile={...state.profile,profileBackgroundArtworkId:null};
+        }else await deleteDocument(collection,id);
+        if(currentUser?.uid===userId&&activeStateUserId===userId){
+          state[stateKey]=state[stateKey].filter(saved=>saved.id!==id);
+          if($("archiveGrid"))renderItems();
+        }
+        toast("Removed from My Archive");
+      }catch(error){
+        button.disabled=false;
+        toast("Could not delete this saved item: "+error.message);
+      }
+    }));
   }
 }
 
