@@ -460,17 +460,30 @@ function friendlyAuthError(error) {
   if (code.includes("network")) return "Check your connection and try again.";
   return error.message || "Unable to complete that request.";
 }
-$("loginForm").addEventListener("submit", async event => {
+document.querySelectorAll(".auth-form").forEach(form=>{
+  form.addEventListener("keydown",event=>{
+    if(event.key!=="Enter"||!(event.target instanceof HTMLInputElement))return;
+    event.preventDefault();
+    form.querySelector(".primary-button")?.click();
+  });
+  form.addEventListener("submit",event=>event.preventDefault());
+});
+$("loginBtn").addEventListener("click", async event => {
   event.preventDefault();
-  const email = $("loginEmail").value.trim(), password = $("loginPassword").value;
+  const emailInput=$("loginEmail"),passwordInput=$("loginPassword");
+  if(!emailInput.checkValidity()){emailInput.reportValidity();return;}
+  if(!emailInput.value.trim()||!passwordInput.value){$("loginError").textContent="Complete both fields.";return;}
+  const email = emailInput.value.trim(), password = passwordInput.value;
   $("loginBtn").disabled = true; $("loginError").textContent = "";
   try { await signInWithEmailAndPassword(auth,email,password); }
   catch(error){ $("loginError").textContent = friendlyAuthError(error); }
   finally { $("loginBtn").disabled = false; }
 });
-$("signupForm").addEventListener("submit", async event => {
+$("signupBtn").addEventListener("click", async event => {
   event.preventDefault();
-  const name = $("signupName").value.trim(), email = $("signupEmail").value.trim(), password = $("signupPassword").value;
+  const nameInput=$("signupName"),emailInput=$("signupEmail"),passwordInput=$("signupPassword");
+  if(!emailInput.checkValidity()){emailInput.reportValidity();return;}
+  const name = nameInput.value.trim(), email = emailInput.value.trim(), password = passwordInput.value;
   $("signupError").textContent = "";
   if (!name || !email || !password) { $("signupError").textContent="Complete all fields."; return; }
   if (password.length < 8 || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
@@ -485,9 +498,10 @@ $("signupForm").addEventListener("submit", async event => {
   } catch(error){ $("signupError").textContent=friendlyAuthError(error); }
   finally { $("signupBtn").disabled=false; }
 });
-$("forgotForm").addEventListener("submit", async event => {
+$("resetBtn").addEventListener("click", async event => {
   event.preventDefault();
   const email=$("forgotEmail").value.trim(); $("forgotError").textContent="";
+  if(!$("forgotEmail").checkValidity()){$("forgotEmail").reportValidity();return;}
   if(!email){$("forgotError").textContent="Enter your email.";return;}
   try { await sendPasswordResetEmail(auth,email); $("forgotError").textContent="If that account exists, a reset email has been sent."; }
   catch(error){ $("forgotError").textContent=friendlyAuthError(error); }
@@ -4537,8 +4551,11 @@ onAuthStateChanged(auth,async(user)=>{
     $("authView").hidden=showLanding;
     if(!showLanding){
       authMode(isLoginPath()&&incomingParams.get("mode")==="signup"?"signup":"login");
-      $("authPersistenceNotice").textContent=authPersistenceNotice;
-      $("authPersistenceNotice").hidden=!authPersistenceNotice;
+      const notice=$("authPersistenceNotice");
+      if(notice){
+        notice.textContent=authPersistenceNotice;
+        notice.hidden=!authPersistenceNotice;
+      }
     }
     return;
   }

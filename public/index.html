@@ -90,7 +90,7 @@
             <label>Email<input id="loginEmail" name="email" type="email" autocomplete="email" required /></label>
             <label>Password<input id="loginPassword" name="password" type="password" autocomplete="current-password" required /></label>
             <p id="loginError" class="form-error" role="alert"></p>
-            <button id="loginBtn" class="primary-button" type="submit">Continue</button>
+            <button id="loginBtn" class="primary-button" type="button">Continue</button>
             <div class="auth-links">
               <button class="text-button" type="button" data-auth="signup">Create account</button>
               <button class="text-button" type="button" data-auth="forgot">Forgot password</button>
@@ -104,7 +104,7 @@
             <label>Password<input id="signupPassword" name="password" type="password" autocomplete="new-password" required /></label>
             <p class="field-note">Use at least 8 characters, including upper- and lowercase letters, a number, and a symbol.</p>
             <p id="signupError" class="form-error" role="alert"></p>
-            <button id="signupBtn" class="primary-button" type="submit">Create my space</button>
+            <button id="signupBtn" class="primary-button" type="button">Create my space</button>
             <button class="text-button" type="button" data-auth="login">Already have an account</button>
           </form>
           <form id="forgotForm" class="auth-form" method="post" action="/login" hidden>
@@ -112,7 +112,7 @@
             <h2>Reset password</h2>
             <label>Email<input id="forgotEmail" name="email" type="email" autocomplete="email" required /></label>
             <p id="forgotError" class="form-error" role="alert"></p>
-            <button id="resetBtn" class="primary-button" type="submit">Send reset email</button>
+            <button id="resetBtn" class="primary-button" type="button">Send reset email</button>
             <button class="text-button" type="button" data-auth="login">Back to sign in</button>
           </form>
         </div>
