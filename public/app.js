@@ -508,10 +508,13 @@ $("resetBtn").addEventListener("click", async event => {
 });
 
 async function signOutUser() {
+  const previousUrl=`${location.pathname}${location.search}${location.hash}`;
+  history.replaceState(null,"","/");
   try{
     await signOut(auth);
     if ($("moreDialog").open) $("moreDialog").close();
   }catch(error){
+    history.replaceState(null,"",previousUrl);
     toast("Could not sign out: "+error.message);
   }
 }
@@ -4507,6 +4510,7 @@ $("brandHome").addEventListener("click",()=>location.hash="home");$("mobileBrand
 $("collapseBtn").addEventListener("click",()=>{$("sidebar").classList.toggle("collapsed");$("mainContent").classList.toggle("sidebar-collapsed");});
 
 async function restoreAuthenticatedApp(user) {
+  if(isLoginPath())history.replaceState(null,"","/#home");
   if(activeStateUserId!==user.uid){
     resetUserSessionState();
     activeStateUserId=user.uid;
@@ -4528,10 +4532,7 @@ async function restoreAuthenticatedApp(user) {
     return;
   }
   if(auth.currentUser?.uid!==user.uid)return;
-  const hasCompletedAssessment = state.profile.onboardingComplete === true
-    || (Array.isArray(state.profile.archetypeTopThree) && state.profile.archetypeTopThree.length > 0);
   $("loadingScreen").hidden=true;$("appView").hidden=false;
-  if(!hasCompletedAssessment&&(!location.hash||location.hash==="#home"))location.hash="assessment";
   navigate();
 }
 
