@@ -374,7 +374,11 @@ body.dark[data-route="room-analysis"] .room-plan-saved{background:#1d2924}
 .family-tree-card-copy h3{margin:6px 0;font:1.5rem var(--serif);overflow-wrap:anywhere}
 .family-tree-card-copy>p:not(.eyebrow){min-height:42px;color:#dfd3de;line-height:1.5}
 .family-tree-card-meta{display:grid;gap:4px;margin:12px 0;color:#e3cce0;font-size:.78rem}
+.family-tree-card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .family-tree-dashboard-card .primary-button{display:inline-flex;align-items:center;min-height:40px;text-decoration:none}
+.family-tree-card-delete{min-height:34px;padding:6px 10px;border:1px solid #d39291;border-radius:8px;background:transparent;color:#ffe1df;font:inherit;font-size:.78rem;cursor:pointer}
+.family-tree-card-delete:hover{background:#713e49;color:#fff}
+.family-tree-card-delete:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .family-tree-empty{grid-column:1/-1;padding:30px;text-align:center;border:1px dashed var(--line);border-radius:14px;background:var(--paper)}
 .family-tree-empty>span{font-size:2.5rem}
 .family-tree-empty h3{font:1.4rem var(--serif)}

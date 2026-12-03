@@ -1317,8 +1317,14 @@ async function loadMyFamilyTrees() {
     $("familyTreeCount").textContent=`${trees.length} ${trees.length===1?"tree":"trees"}`;
     host.innerHTML=trees.map(tree=>{
       const theme=familyTreeThemes[tree.coverStyle]||familyTreeThemes.forest;
-      return `<article class="family-tree-dashboard-card" style="--family-tree-bg:${theme.background};--family-tree-accent:${theme.accent};--family-tree-leaf:${theme.leaf}"><div class="family-tree-card-canopy" aria-hidden="true">${escapeHtml(tree.coverSymbol||"🌳")}</div><div class="family-tree-card-copy"><p class="eyebrow">${tree.creatorId===currentUser.uid?"Creator":"Member"} · ${Array.isArray(tree.memberIds)?tree.memberIds.length:0} ${Array.isArray(tree.memberIds)&&tree.memberIds.length===1?"member":"members"}</p><h3>${escapeHtml(tree.name||"Family Tree")}</h3><p>${escapeHtml(tree.description||"A little chosen family.")}</p><div class="family-tree-card-meta"><span>${escapeHtml(tree.member?.role||"Member")}</span><span>Created by @${escapeHtml(tree.creator?.handle||"member")}</span></div><a class="primary-button" href="${familyTreeRouteUrl(tree.id)}">Open Family Tree</a></div></article>`;
+      return `<article class="family-tree-dashboard-card" style="--family-tree-bg:${theme.background};--family-tree-accent:${theme.accent};--family-tree-leaf:${theme.leaf}"><div class="family-tree-card-canopy" aria-hidden="true">${escapeHtml(tree.coverSymbol||"🌳")}</div><div class="family-tree-card-copy"><p class="eyebrow">${tree.creatorId===currentUser.uid?"Creator":"Member"} · ${Array.isArray(tree.memberIds)?tree.memberIds.length:0} ${Array.isArray(tree.memberIds)&&tree.memberIds.length===1?"member":"members"}</p><h3>${escapeHtml(tree.name||"Family Tree")}</h3><p>${escapeHtml(tree.description||"A little chosen family.")}</p><div class="family-tree-card-meta"><span>${escapeHtml(tree.member?.role||"Member")}</span><span>Created by @${escapeHtml(tree.creator?.handle||"member")}</span></div><div class="family-tree-card-actions"><a class="primary-button" href="${familyTreeRouteUrl(tree.id)}">Open Family Tree</a>${tree.creatorId===currentUser.uid?`<button class="family-tree-card-delete" type="button" data-family-tree-dashboard-delete="${escapeHtml(tree.id)}" aria-label="Delete ${escapeHtml(tree.name||"Family Tree")}" title="Delete Family Tree">Delete</button>`:""}</div></div></article>`;
     }).join("");
+    host.querySelectorAll("[data-family-tree-dashboard-delete]").forEach(button=>{
+      button.addEventListener("click",()=>{
+        const tree=trees.find(item=>item.id===button.dataset.familyTreeDashboardDelete);
+        if(tree)deleteFamilyTree(tree);
+      });
+    });
   }catch(error){
     host.innerHTML=`<p class="form-error" role="alert">Could not load your family trees: ${escapeHtml(error.message)}. Confirm that the Family Trees Firestore rules have been deployed.</p>`;
   }
@@ -1863,7 +1869,8 @@ async function deleteFamilyTree(tree) {
     finalBatch.delete(doc(db,"familyTrees",tree.id));
     await finalBatch.commit();
     toast("Family Tree deleted");
-    location.hash="#family-trees";
+    if(familyTreeRouteId())location.hash="#family-trees";
+    else await loadMyFamilyTrees();
   }catch(error){toast("Could not delete the Family Tree: "+error.message);}
 }
 
