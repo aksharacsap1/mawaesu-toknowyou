@@ -88,6 +88,151 @@ service cloud.firestore {
           && get(usernamePath(profile.handle)).data.bio == profile.bio;
     }
 
+    function familyTreePath(treeId) {
+      return /databases/$(database)/documents/familyTrees/$(treeId);
+    }
+
+    function familyMemberPath(treeId, userId) {
+      return /databases/$(database)/documents/familyTrees/$(treeId)/members/$(userId);
+    }
+
+    function familyInvitePath(code) {
+      return /databases/$(database)/documents/familyTreeInvites/$(code);
+    }
+
+    function familyTreeIsMember(treeId) {
+      return signedIn()
+          && exists(familyTreePath(treeId))
+          && request.auth.uid in get(familyTreePath(treeId)).data.memberIds;
+    }
+
+    function familyTreeIsOwner(treeId) {
+      return familyTreeIsMember(treeId)
+          && get(familyTreePath(treeId)).data.creatorId == request.auth.uid;
+    }
+
+    function familyInviteIsActive(code, treeId) {
+      return code is string
+          && exists(familyInvitePath(code))
+          && get(familyInvitePath(code)).data.treeId == treeId
+          && exists(familyTreePath(treeId))
+          && get(familyTreePath(treeId)).data.inviteCode == code
+          && get(familyTreePath(treeId)).data.status == 'active';
+    }
+
+    function hasFamilyPublicIdentity(userId) {
+      return exists(/databases/$(database)/documents/publicProfiles/$(userId))
+          && get(/databases/$(database)/documents/publicProfiles/$(userId)).data.handle is string
+          && get(/databases/$(database)/documents/publicProfiles/$(userId)).data.handle.size() >= 3
+          && usernameBelongsTo(
+            get(/databases/$(database)/documents/publicProfiles/$(userId)).data.handle,
+            userId
+          );
+    }
+
+    function validFamilyMember(treeId, userId, data) {
+      return data.keys().hasOnly([
+            'uid', 'role', 'generation', 'relatedTo', 'relationshipType',
+            'addedBy', 'inviteCode', 'joinedAt', 'updatedAt'
+          ])
+          && data.uid == userId
+          && data.role is string
+          && data.role.size() > 0
+          && data.role.size() <= 40
+          && data.generation is int
+          && data.generation >= 0
+          && data.generation <= 7
+          && data.relatedTo is string
+          && (
+            data.relatedTo == ''
+            || (
+              data.relatedTo != userId
+              && existsAfter(familyMemberPath(treeId, data.relatedTo))
+            )
+          )
+          && data.relationshipType is string
+          && data.relationshipType.size() <= 24
+          && data.addedBy is string
+          && data.inviteCode is string
+          && data.joinedAt is timestamp
+          && hasFamilyPublicIdentity(userId);
+    }
+
+    function validFamilyMemberAddition(treeId) {
+      let change = request.resource.data.lastMembershipChange;
+      let targetId = change.memberId;
+      let tree = get(familyTreePath(treeId)).data;
+      let addedMember = getAfter(familyMemberPath(treeId, targetId)).data;
+      return change is map
+          && change.keys().hasOnly(['action', 'actorId', 'memberId'])
+          && change.action == 'add'
+          && change.actorId == request.auth.uid
+          && targetId is string
+          && !(targetId in resource.data.memberIds)
+          && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+          && request.resource.data.memberIds.hasAll(resource.data.memberIds)
+          && request.resource.data.memberIds[resource.data.memberIds.size()] == targetId
+          && request.resource.data.memberIds.size() <= 80
+          && existsAfter(familyMemberPath(treeId, targetId))
+          && addedMember.addedBy == request.auth.uid
+          && (
+            (
+              targetId == request.auth.uid
+              && addedMember.inviteCode == tree.inviteCode
+              && tree.joinPolicy == 'direct'
+              && familyInviteIsActive(addedMember.inviteCode, treeId)
+            )
+            || (
+              targetId != request.auth.uid
+              && familyTreeIsMember(treeId)
+            )
+          );
+    }
+
+    function validFamilyMemberRemoval(treeId) {
+      let change = request.resource.data.lastMembershipChange;
+      let targetId = change.memberId;
+      return change is map
+          && change.keys().hasOnly(['action', 'actorId', 'memberId'])
+          && change.action == 'remove'
+          && change.actorId == request.auth.uid
+          && targetId is string
+          && targetId in resource.data.memberIds
+          && request.resource.data.memberIds.size() + 1 == resource.data.memberIds.size()
+          && request.resource.data.memberIds.toSet()
+              == resource.data.memberIds.toSet().difference([targetId].toSet())
+          && !existsAfter(familyMemberPath(treeId, targetId))
+          && (targetId == request.auth.uid || familyTreeIsOwner(treeId));
+    }
+
+    function validFamilyTreeMetadataUpdate(treeId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return familyTreeIsOwner(treeId)
+          && changed.hasOnly([
+            'name', 'description', 'coverStyle', 'coverSymbol', 'joinPolicy',
+            'inviteCode', 'creatorId', 'updatedAt'
+          ])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 60
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 240
+          && request.resource.data.coverStyle in ['forest', 'dusk', 'sunrise', 'ocean']
+          && request.resource.data.coverSymbol is string
+          && request.resource.data.coverSymbol.size() <= 8
+          && request.resource.data.joinPolicy in ['direct', 'approval']
+          && request.resource.data.creatorId in resource.data.memberIds
+          && (
+            request.resource.data.inviteCode == resource.data.inviteCode
+            || (
+              request.resource.data.inviteCode.matches('^FAM-[A-HJ-NP-Z2-9]{6}$')
+              && existsAfter(familyInvitePath(request.resource.data.inviteCode))
+              && getAfter(familyInvitePath(request.resource.data.inviteCode)).data.treeId == treeId
+              && !existsAfter(familyInvitePath(resource.data.inviteCode))
+            )
+          );
+    }
+
     function validAffirmation(affirmationId) {
       return affirmationId in [
         'affirmation-1', 'affirmation-2', 'affirmation-3', 'affirmation-4',
@@ -179,7 +324,7 @@ service cloud.firestore {
 
     function validPublicProfile(userId) {
       let data = request.resource.data;
-      return data.keys().hasOnly(['uid', 'handle', 'displayName', 'bio', 'updatedAt'])
+      return data.keys().hasOnly(['uid', 'handle', 'displayName', 'bio', 'avatarSymbol', 'updatedAt'])
           && data.uid == userId
           && existsAfter(/databases/$(database)/documents/users/$(userId))
           && profileUsername(getAfter(/databases/$(database)/documents/users/$(userId)).data) == data.handle
@@ -189,6 +334,8 @@ service cloud.firestore {
           && data.displayName.size() <= 80
           && data.bio is string
           && data.bio.size() <= 120
+          && data.get('avatarSymbol', '') is string
+          && data.get('avatarSymbol', '').size() <= 8
           && data.updatedAt == request.time
           && (data.handle == '' || (
             data.handle.matches('^[a-z0-9._-]{3,20}$')
@@ -327,6 +474,168 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['requestId', 'memberIds', 'memberProfiles', 'createdAt']);
       allow update: if false;
       allow delete: if signedIn() && request.auth.uid in resource.data.memberIds;
+    }
+
+    match /familyTrees/{treeId} {
+      allow get: if signedIn()
+          && (
+            request.auth.uid in resource.data.memberIds
+            || familyInviteIsActive(resource.data.inviteCode, treeId)
+          );
+      allow list: if signedIn()
+          && request.auth.uid in resource.data.memberIds;
+      allow create: if signedIn()
+          && request.resource.data.keys().hasOnly([
+            'name', 'description', 'creatorId', 'memberIds', 'inviteCode',
+            'joinPolicy', 'coverStyle', 'coverSymbol', 'status', 'createdAt', 'updatedAt',
+            'lastMembershipChange'
+          ])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 60
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 240
+          && request.resource.data.creatorId == request.auth.uid
+          && request.resource.data.memberIds == [request.auth.uid]
+          && request.resource.data.inviteCode.matches('^FAM-[A-HJ-NP-Z2-9]{6}$')
+          && request.resource.data.joinPolicy in ['direct', 'approval']
+          && request.resource.data.coverStyle in ['forest', 'dusk', 'sunrise', 'ocean']
+          && request.resource.data.coverSymbol is string
+          && request.resource.data.coverSymbol.size() <= 8
+          && request.resource.data.status == 'active'
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.lastMembershipChange == {
+            'action': 'create',
+            'actorId': request.auth.uid,
+            'memberId': request.auth.uid
+          }
+          && existsAfter(familyMemberPath(treeId, request.auth.uid))
+          && existsAfter(familyInvitePath(request.resource.data.inviteCode))
+          && getAfter(familyInvitePath(request.resource.data.inviteCode)).data.treeId == treeId;
+      allow update: if signedIn()
+          && (
+            validFamilyTreeMetadataUpdate(treeId)
+            || (
+              (
+                familyTreeIsMember(treeId)
+                || (
+                  request.resource.data.lastMembershipChange.action == 'add'
+                  && request.resource.data.lastMembershipChange.memberId == request.auth.uid
+                  && familyInviteIsActive(resource.data.inviteCode, treeId)
+                  && resource.data.joinPolicy == 'direct'
+                )
+              )
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'memberIds', 'lastMembershipChange', 'updatedAt'
+              ])
+              && request.resource.data.updatedAt == request.time
+              && validFamilyMemberAddition(treeId)
+            )
+            || (
+              familyTreeIsMember(treeId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'memberIds', 'lastMembershipChange', 'updatedAt'
+              ])
+              && request.resource.data.updatedAt == request.time
+              && validFamilyMemberRemoval(treeId)
+            )
+          );
+      allow delete: if familyTreeIsOwner(treeId);
+
+      match /members/{userId} {
+        allow get: if familyTreeIsMember(treeId) || (signedIn() && userId == request.auth.uid);
+        allow list: if familyTreeIsMember(treeId);
+        allow create: if signedIn()
+            && existsAfter(familyTreePath(treeId))
+            && userId in getAfter(familyTreePath(treeId)).data.memberIds
+            && validFamilyMember(treeId, userId, request.resource.data)
+            && (
+              (
+                userId == request.auth.uid
+                && getAfter(familyTreePath(treeId)).data.creatorId == userId
+                && getAfter(familyTreePath(treeId)).data.memberIds == [userId]
+                && request.resource.data.addedBy == userId
+                && request.resource.data.inviteCode == ''
+              )
+              || (
+                userId == request.auth.uid
+                && request.resource.data.addedBy == request.auth.uid
+                && request.resource.data.inviteCode
+                    == getAfter(familyTreePath(treeId)).data.inviteCode
+                && getAfter(familyTreePath(treeId)).data.joinPolicy == 'direct'
+                && getAfter(familyTreePath(treeId)).data.lastMembershipChange.action == 'add'
+                && getAfter(familyTreePath(treeId)).data.lastMembershipChange.memberId == userId
+                && familyInviteIsActive(request.resource.data.inviteCode, treeId)
+              )
+              || (
+                request.resource.data.addedBy == request.auth.uid
+                && familyTreeIsMember(treeId)
+                && getAfter(familyTreePath(treeId)).data.lastMembershipChange.action == 'add'
+                && getAfter(familyTreePath(treeId)).data.lastMembershipChange.memberId == userId
+                && userId != request.auth.uid
+                && request.resource.data.inviteCode == ''
+              )
+              || (
+                familyTreeIsOwner(treeId)
+                && request.resource.data.addedBy == request.auth.uid
+                && getAfter(familyTreePath(treeId)).data.lastMembershipChange.action == 'add'
+                && getAfter(familyTreePath(treeId)).data.lastMembershipChange.memberId == userId
+                && request.resource.data.inviteCode
+                    == getAfter(/databases/$(database)/documents/familyTrees/$(treeId)/joinRequests/$(userId)).data.inviteCode
+                && getAfter(/databases/$(database)/documents/familyTrees/$(treeId)/joinRequests/$(userId)).data.state == 'approved'
+              )
+            );
+        allow update: if familyTreeIsMember(treeId)
+            && (userId == request.auth.uid || familyTreeIsOwner(treeId))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'role', 'generation', 'relatedTo', 'relationshipType', 'updatedAt'
+            ])
+            && request.resource.data.updatedAt == request.time
+            && validFamilyMember(treeId, userId, request.resource.data);
+        allow delete: if familyTreeIsMember(treeId)
+            && (userId == request.auth.uid || familyTreeIsOwner(treeId));
+      }
+
+      match /joinRequests/{userId} {
+        allow get, list: if signedIn()
+            && (userId == request.auth.uid || familyTreeIsOwner(treeId));
+        allow create: if signedIn()
+            && userId == request.auth.uid
+            && request.resource.data.keys().hasOnly(['uid', 'inviteCode', 'state', 'createdAt'])
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.state == 'pending'
+            && request.resource.data.createdAt == request.time
+            && get(familyTreePath(treeId)).data.joinPolicy == 'approval'
+            && familyInviteIsActive(request.resource.data.inviteCode, treeId)
+            && hasFamilyPublicIdentity(request.auth.uid);
+        allow update: if familyTreeIsOwner(treeId)
+            && resource.data.state == 'pending'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state', 'reviewedAt'])
+            && request.resource.data.state in ['approved', 'declined']
+            && request.resource.data.reviewedAt == request.time;
+        allow delete: if signedIn()
+            && (userId == request.auth.uid || familyTreeIsOwner(treeId));
+      }
+    }
+
+    match /familyTreeInvites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['treeId', 'createdBy', 'createdAt'])
+          && request.resource.data.treeId is string
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && existsAfter(familyTreePath(request.resource.data.treeId))
+          && getAfter(familyTreePath(request.resource.data.treeId)).data.creatorId == request.auth.uid
+          && getAfter(familyTreePath(request.resource.data.treeId)).data.inviteCode == code;
+      allow update: if false;
+      allow delete: if familyTreeIsOwner(resource.data.treeId)
+          && (
+            !existsAfter(familyTreePath(resource.data.treeId))
+            || getAfter(familyTreePath(resource.data.treeId)).data.inviteCode != code
+          );
     }
 
     match /affirmationShares/{shareId} {

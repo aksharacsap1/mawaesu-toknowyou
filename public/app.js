@@ -15,6 +15,9 @@ import {
   parseHexColor, rgbToHsl, hslToHex,
   availableTimeOfDayPalettes
 } from "./design-intelligence.js";
+import {
+  buildFamilyTreeLayout, familyGenerationForRole, familyRelationshipForRole, familyRoleGroups
+} from "./family-tree-layout.mjs";
 
 const firebaseConfig = {
   apiKey: "AIzaSyA6pnGyG_S5WLz5JNW4hDcgAVto6YtdRWo",
@@ -22,6 +25,11 @@ const firebaseConfig = {
   projectId: "mawaesu-toknowyou",
   storageBucket: "mawaesu-toknowyou.appspot.com"
 };
+const familyTreeCovers=[
+  {symbol:"🌳",label:"Family tree"},{symbol:"🌲",label:"Evergreen grove"},
+  {symbol:"🌴",label:"Palm retreat"},{symbol:"🌱",label:"Growing together"},
+  {symbol:"🍂",label:"Autumn branches"},{symbol:"🌿",label:"Leafy garden"}
+];
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -485,12 +493,14 @@ async function deleteCommunityNoteChildren(noteId) {
 }
 
 function navigate() {
-  const requestedRoute = location.hash.replace("#","") || "home";
-  const route = requestedRoute === "discovered-me" ? "profile" : requestedRoute;
-  if(requestedRoute!==route)history.replaceState(null,"","#profile");
+  const requestedRoute = location.hash.replace(/^#/,"") || "home";
+  const routeName=requestedRoute.split("?")[0];
+  const route = routeName === "discovered-me" ? "profile" : routeName;
+  if(routeName!==route)history.replaceState(null,"","#profile");
+  const activeNavigationRoute=route==="family-trees"?"connections":route;
   document.body.classList.toggle("profile-view",route==="profile");
   document.body.dataset.route=route;
-  document.querySelectorAll("[data-route]").forEach(link => link.classList.toggle("active",link.dataset.route===route));
+  document.querySelectorAll("[data-route]").forEach(link => link.classList.toggle("active",link.dataset.route===activeNavigationRoute));
   const renderer = renderers[route] || renderHome;
   renderer();
   $("mainContent").focus({preventScroll:true});
@@ -1184,6 +1194,7 @@ function socialProfile(profile) {
 }
 async function renderConnections() {
   routeContent.innerHTML = `${pageHeading("A thoughtful social space","Connections","Find people by matching usernames, accept connections by choice, and share curated affirmations. Mawaysu has no private messaging.")}`
+    + `<nav class="connections-subnav" aria-label="Connections features"><a class="secondary-button" href="#family-trees">Family Trees 🌳</a></nav>`
     + `<section class="panel connection-search"><h2>Find a person</h2><p>Type at least two characters to see public username matches and close spelling suggestions. Choose a result or search the exact handle. Their email, journal, assessment, and private information are never shown.</p><form id="connectionSearchForm" class="toolbar"><input id="connectionHandleInput" type="text" maxlength="20" placeholder="Type a username" aria-label="Username to find" autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-controls="connectionHandleSuggestions"><button class="primary-button" type="submit">Find</button></form><div id="connectionHandleSuggestions" class="connection-handle-suggestions" role="listbox" aria-label="Matching usernames" hidden></div><div id="connectionSearchResult" aria-live="polite"></div></section>`
     + `<section class="panel connection-search"><h2>Your public profile</h2><p>Only your display name and optional bio are shared when someone looks up your exact handle. You can edit these in Profile &amp; settings.</p><p id="myPublicHandle" class="field-note"></p></section>`
     + `<section class="social-grid"><article class="panel"><h2>Connection requests</h2><div id="connectionRequestsList"></div></article><article class="panel"><h2>Your connections</h2><div id="connectionsList"></div></article></section>`
@@ -1206,6 +1217,718 @@ async function renderConnections() {
     $("affirmationInbox").innerHTML = "";
     $("communityAffirmations").innerHTML = "";
   }
+}
+
+const familyTreeThemes={
+  forest:{label:"Forest canopy",background:"#182a22",accent:"#8ebd92",leaf:"#b6d59d"},
+  dusk:{label:"Evening garden",background:"#2c2031",accent:"#c6a0cf",leaf:"#e1c4bb"},
+  sunrise:{label:"Sunrise grove",background:"#3a2825",accent:"#e7b66c",leaf:"#f0d7a2"},
+  ocean:{label:"Coastal willow",background:"#1d2c37",accent:"#86bbc1",leaf:"#b4d7c8"}
+};
+const familyMaxMembers=80;
+const familyGenerationLabels=[
+  "Great-grandparent generation","Grandparent generation","Parent, aunt & uncle generation",
+  "Sibling, cousin & spouse generation","Child, niece & nephew generation",
+  "Grandchild generation","Great-grandchild generation","Other generation"
+];
+
+function familyTreeRouteUrl(treeId) {
+  return `#family-trees?tree=${encodeURIComponent(treeId)}`;
+}
+
+function familyTreeInviteCode() {
+  const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const random=new Uint8Array(6);
+  crypto.getRandomValues(random);
+  return `FAM-${[...random].map(value=>alphabet[value&31]).join("")}`;
+}
+
+function familyRoleOptions(selected="") {
+  const known=familyRoleGroups.some(group=>group.roles.includes(selected));
+  const selectedIsCustom=!!selected&&!known;
+  return familyRoleGroups.map(group=>`<optgroup label="${escapeHtml(group.label)}">${group.roles.map(role=>`<option value="${escapeHtml(role)}" ${selected===role||role==="Other / Custom Role"&&selectedIsCustom?"selected":""}>${role==="Other / Custom Role"&&selectedIsCustom?escapeHtml(selected):escapeHtml(role)}</option>`).join("")}</optgroup>`).join("");
+}
+
+function familyGenerationOptions(selected=3) {
+  return familyGenerationLabels.map((label,index)=>`<option value="${index}" ${Number(selected)===index?"selected":""}>${escapeHtml(label)}</option>`).join("");
+}
+
+function familyRelationshipOptions(selected="relative") {
+  const relationships=[
+    ["grandparent","Grandparent / older relative"],["parent","Parent / guardian"],
+    ["sibling","Sibling"],["cousin","Cousin"],["spouse","Partner / spouse"],
+    ["child","Child"],["grandchild","Grandchild"],["relative","Other relative"]
+  ];
+  return relationships.map(([value,label])=>`<option value="${value}" ${selected===value?"selected":""}>${label}</option>`).join("");
+}
+
+function familyTreeRouteId() {
+  const route=location.hash.replace(/^#/,"");
+  return new URLSearchParams(route.split("?")[1]||"").get("tree");
+}
+
+async function renderFamilyTrees() {
+  const treeId=familyTreeRouteId();
+  if(treeId){
+    await renderFamilyTreeDetail(treeId);
+    return;
+  }
+  await renderFamilyTreeDashboard();
+}
+
+async function renderFamilyTreeDashboard() {
+  routeContent.innerHTML=`${pageHeading("Connections · A playful social space","Family Trees 🌳","Create your own little family, or join one that already exists.")}<p class="field-note">These are creative, user-defined roles—not biological records or claims about anyone's identity.</p><div class="family-tree-actions"><button class="primary-button" type="button" data-family-tree-toggle="create">Create a Family Tree</button><button class="secondary-button" type="button" data-family-tree-toggle="join">Join a Family Tree</button></div><section class="panel family-tree-form-panel" id="familyTreeCreatePanel" hidden><h2>Create a Family Tree</h2><form id="familyTreeCreateForm" class="family-tree-form"><label>Family Tree Name<input name="name" maxlength="60" required placeholder="The Weekend Family" /></label><label>Family Description <span class="field-note">Optional</span><textarea name="description" maxlength="240" placeholder="A little family for friends, characters, or chosen kin."></textarea></label><button class="primary-button" type="submit">Create Family Tree</button><p class="form-error" id="familyTreeCreateError" role="alert"></p></form></section><section class="panel family-tree-form-panel" id="familyTreeJoinPanel" hidden><h2>Join a Family</h2><p>Enter the unique invitation code shared by the tree owner.</p><form id="familyTreeJoinForm" class="family-tree-form family-tree-join-form"><label>Invitation code<input name="code" maxlength="10" required autocomplete="off" placeholder="FAM-8K29XQ" /></label><button class="primary-button" type="submit">Continue</button><p class="form-error" id="familyTreeJoinError" role="alert"></p></form><div id="familyTreeJoinPreview" aria-live="polite"></div></section><section class="family-tree-dashboard-section"><div class="family-tree-section-heading"><div><p class="eyebrow">Your chosen families</p><h2>My Family Trees</h2></div><span id="familyTreeCount" class="field-note"></span></div><div id="familyTreeCards" class="family-tree-cards"><p class="field-note" role="status">Loading your family trees…</p></div></section><p class="field-note"><a href="#connections">Back to Connections</a></p>`;
+  document.querySelectorAll("[data-family-tree-toggle]").forEach(button=>button.addEventListener("click",()=>{
+    const target=$(button.dataset.familyTreeToggle==="create"?"familyTreeCreatePanel":"familyTreeJoinPanel");
+    target.hidden=!target.hidden;
+    if(!target.hidden)target.querySelector("input")?.focus();
+  }));
+  $("familyTreeCreateForm").addEventListener("submit",createFamilyTree);
+  $("familyTreeJoinForm").addEventListener("submit",previewFamilyTreeJoin);
+  const joinCode=new URLSearchParams(location.hash.split("?")[1]||"").get("join");
+  if(joinCode){
+    $("familyTreeJoinPanel").hidden=false;
+    $("familyTreeJoinForm").elements.code.value=joinCode;
+    previewFamilyTreeJoin(new Event("submit",{cancelable:true}));
+  }
+  await loadMyFamilyTrees();
+}
+
+async function loadMyFamilyTrees() {
+  const host=$("familyTreeCards");
+  if(!host)return;
+  try{
+    const snapshot=await getDocs(query(collection(db,"familyTrees"),where("memberIds","array-contains",currentUser.uid),limit(50)));
+    if(!host.isConnected)return;
+    if(!snapshot.size){
+      $("familyTreeCount").textContent="0 trees";
+      host.innerHTML=`<article class="family-tree-empty"><span aria-hidden="true">🌱</span><h3>Your family trees will grow here.</h3><p>Create a new tree or join one with an invitation code.</p></article>`;
+      return;
+    }
+    const trees=await Promise.all(snapshot.docs.map(async item=>{
+      const data=item.data();
+      const [membership,creator]=await Promise.all([
+        getDoc(doc(db,"familyTrees",item.id,"members",currentUser.uid)),
+        getDoc(doc(db,"publicProfiles",data.creatorId))
+      ]);
+      return {id:item.id,...data,member:membership.exists()?membership.data():null,creator:creator.exists()?creator.data():null};
+    }));
+    if(!host.isConnected)return;
+    $("familyTreeCount").textContent=`${trees.length} ${trees.length===1?"tree":"trees"}`;
+    host.innerHTML=trees.map(tree=>{
+      const theme=familyTreeThemes[tree.coverStyle]||familyTreeThemes.forest;
+      return `<article class="family-tree-dashboard-card" style="--family-tree-bg:${theme.background};--family-tree-accent:${theme.accent};--family-tree-leaf:${theme.leaf}"><div class="family-tree-card-canopy" aria-hidden="true">${escapeHtml(tree.coverSymbol||"🌳")}</div><div class="family-tree-card-copy"><p class="eyebrow">${tree.creatorId===currentUser.uid?"Creator":"Member"} · ${Array.isArray(tree.memberIds)?tree.memberIds.length:0} ${Array.isArray(tree.memberIds)&&tree.memberIds.length===1?"member":"members"}</p><h3>${escapeHtml(tree.name||"Family Tree")}</h3><p>${escapeHtml(tree.description||"A little chosen family.")}</p><div class="family-tree-card-meta"><span>${escapeHtml(tree.member?.role||"Member")}</span><span>Created by @${escapeHtml(tree.creator?.handle||"member")}</span></div><a class="primary-button" href="${familyTreeRouteUrl(tree.id)}">Open Family Tree</a></div></article>`;
+    }).join("");
+  }catch(error){
+    host.innerHTML=`<p class="form-error" role="alert">Could not load your family trees: ${escapeHtml(error.message)}. Confirm that the Family Trees Firestore rules have been deployed.</p>`;
+  }
+}
+
+async function createFamilyTree(event) {
+  event.preventDefault();
+  const form=event.currentTarget;
+  const errorHost=$("familyTreeCreateError");
+  errorHost.textContent="";
+  const name=form.elements.name.value.trim();
+  const description=form.elements.description.value.trim();
+  if(!name){errorHost.textContent="Enter a name for your family tree.";return;}
+  const submit=form.querySelector("button[type='submit']");
+  submit.disabled=true;
+  try{
+    const profileSnapshot=await getDoc(doc(db,"publicProfiles",currentUser.uid));
+    const profile=profileSnapshot.exists()?profileSnapshot.data():null;
+    if(!profile?.handle){
+      throw new Error("Set a username in Profile & settings before creating or joining a family tree.");
+    }
+    const treeRef=doc(collection(db,"familyTrees"));
+    let created=false;
+    for(let attempt=0;attempt<5&&!created;attempt++){
+      const code=familyTreeInviteCode();
+      const inviteRef=doc(db,"familyTreeInvites",code);
+      created=await runTransaction(db,async transaction=>{
+        const collision=await transaction.get(inviteRef);
+        if(collision.exists())return false;
+        const now=serverTimestamp();
+        transaction.set(treeRef,{
+          name,description,creatorId:currentUser.uid,memberIds:[currentUser.uid],
+          inviteCode:code,joinPolicy:"direct",coverStyle:"forest",coverSymbol:"🌳",status:"active",
+          createdAt:now,updatedAt:now,lastMembershipChange:{action:"create",actorId:currentUser.uid,memberId:currentUser.uid}
+        });
+        transaction.set(doc(db,"familyTrees",treeRef.id,"members",currentUser.uid),{
+          uid:currentUser.uid,role:"Creator",generation:3,relatedTo:"",relationshipType:"self",
+          addedBy:currentUser.uid,inviteCode:"",joinedAt:now
+        });
+        transaction.set(inviteRef,{treeId:treeRef.id,createdBy:currentUser.uid,createdAt:now});
+        return true;
+      });
+    }
+    if(!created)throw new Error("Could not reserve a unique invitation code. Please try again.");
+    location.hash=familyTreeRouteUrl(treeRef.id);
+  }catch(error){
+    errorHost.textContent="Could not create the family tree: "+error.message;
+    submit.disabled=false;
+  }
+}
+
+async function previewFamilyTreeJoin(event) {
+  event.preventDefault();
+  const form=$("familyTreeJoinForm");
+  const errorHost=$("familyTreeJoinError");
+  const preview=$("familyTreeJoinPreview");
+  errorHost.textContent="";
+  preview.replaceChildren();
+  const code=form.elements.code.value.trim().toUpperCase();
+  if(!/^FAM-[A-HJ-NP-Z2-9]{6}$/.test(code)){
+    errorHost.textContent="Enter a family invitation code in the format FAM-8K29XQ.";
+    return;
+  }
+  const submit=form.querySelector("button[type='submit']");
+  submit.disabled=true;
+  try{
+    const inviteSnapshot=await getDoc(doc(db,"familyTreeInvites",code));
+    if(!inviteSnapshot.exists())throw new Error("That invitation code is invalid, revoked, or expired.");
+    const treeId=inviteSnapshot.data().treeId;
+    const [treeSnapshot,membership]=await Promise.all([
+      getDoc(doc(db,"familyTrees",treeId)),
+      getDoc(doc(db,"familyTrees",treeId,"members",currentUser.uid))
+    ]);
+    if(!treeSnapshot.exists()||treeSnapshot.data().status!=="active"||treeSnapshot.data().inviteCode!==code){
+      throw new Error("This invitation is no longer active.");
+    }
+    const tree=treeSnapshot.data();
+    const creatorSnapshot=await getDoc(doc(db,"publicProfiles",tree.creatorId));
+    const creator=creatorSnapshot.exists()?creatorSnapshot.data():null;
+    preview.innerHTML=`<article class="family-tree-join-preview"><p class="eyebrow">Invitation found</p><h3>${escapeHtml(tree.name)}</h3><p>${escapeHtml(tree.description||"A little chosen family.")}</p><p class="field-note">Created by @${escapeHtml(creator?.handle||"member")} · ${tree.memberIds.length} ${tree.memberIds.length===1?"member":"members"}</p>${membership.exists()?`<p class="field-note">You are already part of this tree.</p>`:tree.joinPolicy==="approval"?`<button class="primary-button" id="familyTreeRequestJoin" type="button">Request to Join</button>`:`<button class="primary-button" id="familyTreeConfirmJoin" type="button">Join this Family</button>`}<p class="form-error" id="familyTreeJoinConfirmError" role="alert"></p></article>`;
+    $("familyTreeConfirmJoin")?.addEventListener("click",()=>joinFamilyTree(treeId,code));
+    $("familyTreeRequestJoin")?.addEventListener("click",()=>requestToJoinFamilyTree(treeId,code));
+  }catch(error){
+    errorHost.textContent=error.message.startsWith("That invitation")||error.message.startsWith("This invitation")
+      ?error.message:`Could not check the invitation: ${error.message}`;
+  }finally{
+    submit.disabled=false;
+  }
+}
+
+async function joinFamilyTree(treeId,code) {
+  const errorHost=$("familyTreeJoinConfirmError");
+  const button=$("familyTreeConfirmJoin");
+  if(button)button.disabled=true;
+  try{
+    const profileSnapshot=await getDoc(doc(db,"publicProfiles",currentUser.uid));
+    if(!profileSnapshot.exists()||!profileSnapshot.data().handle)throw new Error("Set a username in Profile & settings before joining a family tree.");
+    await addFamilyTreeMember({
+      treeId,userId:currentUser.uid,role:"Cousin",generation:3,relatedTo:"",
+      actorId:currentUser.uid,inviteCode:code
+    });
+    toast("You joined the family tree");
+    location.hash=familyTreeRouteUrl(treeId);
+  }catch(error){
+    if(errorHost)errorHost.textContent="Could not join this tree: "+error.message;
+    if(button)button.disabled=false;
+  }
+}
+
+async function requestToJoinFamilyTree(treeId,code) {
+  const errorHost=$("familyTreeJoinConfirmError");
+  const button=$("familyTreeRequestJoin");
+  if(button)button.disabled=true;
+  try{
+    const profileSnapshot=await getDoc(doc(db,"publicProfiles",currentUser.uid));
+    if(!profileSnapshot.exists()||!profileSnapshot.data().handle)throw new Error("Set a username in Profile & settings before requesting to join.");
+    const requestRef=doc(db,"familyTrees",treeId,"joinRequests",currentUser.uid);
+    const existing=await getDoc(requestRef);
+    if(existing.exists()&&existing.data().state==="pending")throw new Error("Your request is already waiting for the tree owner.");
+    if(existing.exists())await deleteDoc(requestRef);
+    await setDoc(requestRef,{uid:currentUser.uid,inviteCode:code,state:"pending",createdAt:serverTimestamp()});
+    toast("Join request sent to the tree owner");
+    $("familyTreeJoinPreview").innerHTML=`<p class="field-note">Your request is waiting for the tree owner.</p>`;
+  }catch(error){
+    if(errorHost)errorHost.textContent="Could not request to join: "+error.message;
+    if(button)button.disabled=false;
+  }
+}
+
+async function addFamilyTreeMember({treeId,userId,role,generation,relatedTo="",relationshipType="",actorId=currentUser.uid,inviteCode="",joinRequest=false}) {
+  const treeRef=doc(db,"familyTrees",treeId);
+  const memberRef=doc(db,"familyTrees",treeId,"members",userId);
+  const profileRef=doc(db,"publicProfiles",userId);
+  const inviteRef=inviteCode?doc(db,"familyTreeInvites",inviteCode):null;
+  const joinRequestRef=joinRequest?doc(db,"familyTrees",treeId,"joinRequests",userId):null;
+  await runTransaction(db,async transaction=>{
+    const reads=[transaction.get(treeRef),transaction.get(profileRef)];
+    if(inviteRef)reads.push(transaction.get(inviteRef));
+    if(joinRequestRef)reads.push(transaction.get(joinRequestRef));
+    const results=await Promise.all(reads);
+    const [treeSnapshot,profileSnapshot]=results;
+    const tree=treeSnapshot.data();
+    if(!treeSnapshot.exists()||tree.status!=="active")throw new Error("This family tree is not available.");
+    if(tree.memberIds.includes(userId))throw new Error("That person is already a member of this tree.");
+    if(!profileSnapshot.exists()||!profileSnapshot.data().handle)throw new Error("Only registered users with a public username can join.");
+    if(tree.memberIds.length>=familyMaxMembers)throw new Error("This family tree has reached its member limit.");
+    if(relatedTo&&(!tree.memberIds.includes(relatedTo)||!(await transaction.get(doc(db,"familyTrees",treeId,"members",relatedTo))).exists())){
+      throw new Error("Choose a relative who is still in this tree.");
+    }
+    let membershipInviteCode="";
+    if(inviteRef){
+      const invitation=results[2];
+      if(!invitation?.exists()||invitation.data().treeId!==treeId||tree.inviteCode!==inviteCode){
+        throw new Error("This invitation code is no longer active.");
+      }
+      if(tree.joinPolicy!=="direct")throw new Error("This tree requires owner approval.");
+      membershipInviteCode=inviteCode;
+    }else if(joinRequestRef){
+      const request=results[2];
+      if(!request?.exists()||request.data().state!=="pending"||request.data().inviteCode!==tree.inviteCode){
+        throw new Error("This join request is no longer available.");
+      }
+      membershipInviteCode=request.data().inviteCode;
+    }else if(!tree.memberIds.includes(actorId)){
+      throw new Error("Only an existing family member can add someone.");
+    }
+    const nextMemberIds=[...tree.memberIds,userId];
+    const now=serverTimestamp();
+    transaction.update(treeRef,{
+      memberIds:nextMemberIds,updatedAt:now,
+      lastMembershipChange:{action:"add",actorId,memberId:userId}
+    });
+    transaction.set(memberRef,{
+      uid:userId,role,generation:Math.max(0,Math.min(7,Number(generation)||0)),
+      relatedTo:relatedTo||"",relationshipType:relatedTo?(relationshipType||familyRelationshipForRole(role)):"self",
+      addedBy:actorId,inviteCode:membershipInviteCode,joinedAt:now
+    });
+    if(joinRequestRef)transaction.update(joinRequestRef,{state:"approved",reviewedAt:now});
+  });
+}
+
+async function renderFamilyTreeDetail(treeId) {
+  const requestedHash=location.hash;
+  routeContent.innerHTML=`${pageHeading("Family Trees","Loading your tree…","")}<p class="field-note" role="status">Growing branches…</p>`;
+  try{
+    const treeSnapshot=await getDoc(doc(db,"familyTrees",treeId));
+    if(!treeSnapshot.exists())throw new Error("This family tree may have been deleted or is no longer available.");
+    const tree={id:treeSnapshot.id,...treeSnapshot.data()};
+    if(!tree.memberIds?.includes(currentUser.uid))throw new Error("You are not a member of this family tree.");
+    const [memberSnapshot,ownSnapshot,creatorSnapshot,requestsSnapshot]=await Promise.all([
+      getDocs(collection(db,"familyTrees",treeId,"members")),
+      getDoc(doc(db,"familyTrees",treeId,"members",currentUser.uid)),
+      getDoc(doc(db,"publicProfiles",tree.creatorId)),
+      tree.creatorId===currentUser.uid?getDocs(collection(db,"familyTrees",treeId,"joinRequests")):Promise.resolve(null)
+    ]);
+    const members=await Promise.all(memberSnapshot.docs.map(async item=>{
+      const profileSnapshot=await getDoc(doc(db,"publicProfiles",item.id));
+      return {...item.data(),profile:profileSnapshot.exists()?profileSnapshot.data():null};
+    }));
+    if(!routeContent.isConnected||location.hash!==requestedHash)return;
+    const own=ownSnapshot.exists()?ownSnapshot.data():null;
+    if(!own)throw new Error("Your family tree membership could not be found.");
+    const requests=await Promise.all((requestsSnapshot?.docs||[]).map(async item=>{
+      const request=item.data();
+      const profile=await getDoc(doc(db,"publicProfiles",item.id));
+      return {id:item.id,...request,profile:profile.exists()?profile.data():null};
+    }));
+    const theme=familyTreeThemes[tree.coverStyle]||familyTreeThemes.forest;
+    renderFamilyTreeWorkspace(tree,members,own,creatorSnapshot.exists()?creatorSnapshot.data():null,requests,theme);
+  }catch(error){
+    if(location.hash!==requestedHash)return;
+    routeContent.innerHTML=`${pageHeading("Connections · Family Trees","Family Tree","")}<article class="panel analysis-empty"><p class="form-error" role="alert">${escapeHtml(error.message)}${error.message.includes("permission")?". Confirm that the updated Firestore rules have been deployed.":""}</p><a class="secondary-button" href="#family-trees">Back to My Family Trees</a></article>`;
+  }
+}
+
+function renderFamilyTreeWorkspace(tree,members,own,creator,requests,theme) {
+  const owner=tree.creatorId===currentUser.uid;
+  const activeId=new URLSearchParams(location.hash.split("?")[1]||"").get("member")||currentUser.uid;
+  const selectedMember=members.find(member=>member.uid===activeId)||members.find(member=>member.uid===currentUser.uid);
+  const layout=buildFamilyTreeLayout(members);
+  const edges=layout.edges.map(edge=>`<path d="${edge.path}" />`).join("");
+  const trunk=`<path class="family-tree-trunk" d="M ${layout.width/2} 8 C ${layout.width/2-34} ${layout.height*.35}, ${layout.width/2+38} ${layout.height*.65}, ${layout.width/2} ${layout.height-10}" />`;
+  const cards=members.map(member=>{
+    const position=layout.positions.get(member.uid);
+    const profile=member.profile;
+    const name=profile?.handle?`@${profile.handle}`:"Former member";
+    const role=member.role||"Family member";
+    const avatar=profile?.avatarSymbol||profile?.displayName?.[0]?.toUpperCase()||"🌿";
+    return `<div class="family-tree-node" style="left:${position.x}px;top:${position.y}px;width:${position.width}px"><button class="family-tree-member-card ${member.uid===selectedMember?.uid?"selected":""}" type="button" data-family-tree-member="${escapeHtml(member.uid)}" aria-pressed="${member.uid===selectedMember?.uid}"><span class="family-tree-avatar">${escapeHtml(avatar)}</span><strong>${escapeHtml(name)}</strong><span class="family-tree-role">${escapeHtml(role)}</span>${member.uid===tree.creatorId?`<small>Tree creator</small>`:""}</button></div>`;
+  }).join("");
+  routeContent.innerHTML=`<div class="family-tree-workspace" style="--family-tree-bg:${theme.background};--family-tree-accent:${theme.accent};--family-tree-leaf:${theme.leaf}">${pageHeading("Connections · Family Trees",escapeHtml(tree.name),"")}<div class="family-tree-workspace-nav"><a class="secondary-button" href="#family-trees">← My Family Trees</a><span>${members.length} ${members.length===1?"member":"members"} · Your role: ${escapeHtml(own.role)}</span><button class="secondary-button" type="button" data-family-tree-download>Download Family Tree PNG</button></div>${tree.description?`<p class="family-tree-description">${escapeHtml(tree.description)}</p>`:""}<section class="family-tree-visual-panel panel"><div class="family-tree-visual-heading"><div><p class="eyebrow">A family, arranged your way</p><h2>${escapeHtml(tree.name)}</h2><p>Choose a person to view their role, move them between generations, or add a relative.</p></div><label class="family-tree-transparent"><input id="familyTreeTransparent" type="checkbox" /> Transparent PNG</label></div><div class="family-tree-scroll"><div class="family-tree-canvas" id="familyTreeCanvas" style="width:${layout.width}px;height:${layout.height}px"><svg class="family-tree-branches" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-label="Branching family tree connecting ${members.length} members">${trunk}${edges}</svg>${cards}</div></div></section><section class="family-tree-member-actions panel" id="familyTreeMemberActions">${renderFamilyMemberActions(tree,members,selectedMember,own,owner)}</section>${owner?renderFamilyTreeJoinRequests(requests):""}<details class="panel family-tree-settings"><summary>Family Tree Settings</summary>${owner?renderFamilyTreeOwnerSettings(tree,members):`<p class="field-note">Tree settings are managed by @${escapeHtml(creator?.handle||"the creator")}. You can update your own role or leave this tree.</p><button class="danger-button" type="button" data-family-tree-leave>Leave this Family Tree</button>`}</details><p class="family-tree-footnote">Family roles are playful and user-defined. They do not imply biological relationships.</p></div>`;
+  document.querySelectorAll("[data-family-tree-member]").forEach(button=>button.addEventListener("click",()=>{
+    const query=new URLSearchParams(location.hash.split("?")[1]||"");
+    query.set("tree",tree.id);
+    query.set("member",button.dataset.familyTreeMember);
+    location.hash=`family-trees?${query}`;
+  }));
+  document.querySelector("[data-family-tree-download]").addEventListener("click",()=>downloadFamilyTree(tree,members,layout,theme));
+  $("familyTreeMemberActions").addEventListener("click",event=>{
+    if(event.target.closest("[data-family-add-relative]"))renderFamilyAddMemberForm(tree,members,selectedMember);
+    const addConfirm=event.target.closest("[data-family-add-confirm]");
+    if(addConfirm)confirmAddFamilyTreeMember(tree,selectedMember);
+    const profileButton=event.target.closest("[data-family-view-profile]");
+    if(profileButton)showFamilyPublicProfile(members.find(member=>member.uid===profileButton.dataset.familyViewProfile));
+    const removeButton=event.target.closest("[data-family-remove]");
+    if(removeButton)removeFamilyTreeMember(tree,removeButton.dataset.familyRemove);
+    const leaveButton=event.target.closest("[data-family-tree-leave]");
+    if(leaveButton)leaveFamilyTree(tree);
+  });
+  $("familyTreeMemberActions").addEventListener("submit",event=>{
+    if(event.target.id==="familyTreeAddMemberForm")addRelativeByUsername(event,tree,selectedMember);
+  });
+  document.getElementById("familyTreeRoleForm")?.addEventListener("submit",event=>saveFamilyTreeRole(event,tree,selectedMember,owner));
+  document.getElementById("familyTreeRoleForm")?.elements.role.addEventListener("change",event=>{
+    const form=event.currentTarget.form;
+    form.elements.generation.value=String(familyGenerationForRole(event.currentTarget.value));
+    form.elements.relationshipType.value=familyRelationshipForRole(event.currentTarget.value);
+  });
+  document.querySelector("[data-family-tree-update]")?.addEventListener("click",()=>saveFamilyTreeSettings(tree));
+  document.querySelector("[data-family-tree-copy]")?.addEventListener("click",()=>copyFamilyTreeInvite(tree.inviteCode));
+  document.querySelector("[data-family-tree-share]")?.addEventListener("click",()=>shareFamilyTreeInvite(tree));
+  document.querySelector("[data-family-tree-regenerate]")?.addEventListener("click",()=>regenerateFamilyTreeInvite(tree));
+  document.querySelector("[data-family-tree-transfer]")?.addEventListener("click",()=>transferFamilyTreeOwner(tree,members));
+  document.querySelector("[data-family-tree-delete]")?.addEventListener("click",()=>deleteFamilyTree(tree));
+  document.querySelectorAll("[data-family-join-request]").forEach(button=>button.addEventListener("click",()=>reviewFamilyTreeJoinRequest(tree,button.dataset.familyJoinRequest,button.dataset.approve==="true")));
+  document.querySelector(".family-tree-settings [data-family-tree-leave]")?.addEventListener("click",()=>leaveFamilyTree(tree));
+}
+
+function renderFamilyMemberActions(tree,members,selected,own,owner) {
+  if(!selected)return `<p class="field-note">Select a family member to manage their tree role.</p>`;
+  const profile=selected.profile;
+  const mayManage=owner||selected.uid===currentUser.uid;
+  const options=members.map(member=>`<option value="${escapeHtml(member.uid)}" ${member.uid===selected.relatedTo?"selected":""}>${escapeHtml(member.profile?.handle?`@${member.profile.handle}`:"Former member")} · ${escapeHtml(member.role)}</option>`).join("");
+  return `<div class="family-tree-member-heading"><div><p class="eyebrow">Selected family member</p><h2>${escapeHtml(profile?.displayName||"Mawaysu member")} <span>${profile?.handle?`@${escapeHtml(profile.handle)}`:"Former member"}</span></h2><p>${escapeHtml(selected.role||"Family member")} · ${escapeHtml(familyGenerationLabels[Math.min(7,Number(selected.generation)||0)])}</p></div><div class="family-tree-member-buttons"><button class="secondary-button" type="button" data-family-view-profile="${escapeHtml(selected.uid)}">View Profile</button><button class="secondary-button" type="button" data-family-add-relative>Add a Relative</button>${owner&&selected.uid!==currentUser.uid?`<button class="danger-button" type="button" data-family-remove="${escapeHtml(selected.uid)}">Remove from Tree</button>`:""}</div></div>${mayManage?`<form id="familyTreeRoleForm" class="family-tree-role-form"><label>Family role<select name="role">${familyRoleOptions(selected.role)}</select></label><label class="family-tree-custom-role">Custom role<input name="customRole" maxlength="40" value="${escapeHtml(familyRoleGroups.some(group=>group.roles.includes(selected.role))?"":selected.role)}" placeholder="Enter a role" /></label><label>Relationship to selected person<select name="relationshipType">${familyRelationshipOptions(selected.relationshipType)}</select></label><label>Generation<select name="generation">${familyGenerationOptions(selected.generation)}</select></label><label>Connect this person to<select name="relatedTo"><option value="">Main tree branch</option>${options}</select></label><button class="primary-button" type="submit">Save Role &amp; Position</button><p class="form-error" id="familyTreeRoleError" role="alert"></p></form>`:`<p class="field-note">Only this member or the tree creator can change this role.</p>`}<div id="familyPublicProfilePanel" class="family-public-profile" hidden></div>${selected.uid===currentUser.uid&&!owner?`<button class="danger-button" type="button" data-family-tree-leave>Leave this Family Tree</button>`:""}`;
+}
+
+function renderFamilyTreeJoinRequests(requests) {
+  const pending=requests.filter(request=>request.state==="pending");
+  return `<section class="panel family-tree-requests"><p class="eyebrow">Membership</p><h2>Join Requests</h2>${pending.length?pending.map(request=>`<article class="family-tree-request-card"><p><strong>${escapeHtml(request.profile?.handle?`@${request.profile.handle}`:"Former member")}</strong> requested to join.</p><div class="social-actions"><button class="primary-button" data-family-join-request="${escapeHtml(request.uid)}" data-approve="true">Approve</button><button class="secondary-button" data-family-join-request="${escapeHtml(request.uid)}" data-approve="false">Decline</button></div></article>`).join(""):`<p class="field-note">There are no pending requests.</p>`}</section>`;
+}
+
+function renderFamilyTreeOwnerSettings(tree,members) {
+  const memberOptions=members.filter(member=>member.uid!==tree.creatorId).map(member=>`<option value="${escapeHtml(member.uid)}">${escapeHtml(member.profile?.handle?`@${member.profile.handle}`:"Former member")}</option>`).join("");
+  return `<div class="family-tree-settings-grid"><label>Family Tree Name<input id="familyTreeSettingName" maxlength="60" value="${escapeHtml(tree.name)}" /></label><label>Description<textarea id="familyTreeSettingDescription" maxlength="240">${escapeHtml(tree.description||"")}</textarea></label><label>Cover colours<select id="familyTreeCoverStyle">${Object.entries(familyTreeThemes).map(([id,theme])=>`<option value="${id}" ${tree.coverStyle===id?"selected":""}>${escapeHtml(theme.label)}</option>`).join("")}</select></label><label>Cover illustration<select id="familyTreeCoverSymbol">${familyTreeCovers.map(cover=>`<option value="${escapeHtml(cover.symbol)}" ${tree.coverSymbol===cover.symbol?"selected":""}>${escapeHtml(cover.symbol)} · ${escapeHtml(cover.label)}</option>`).join("")}</select></label><label>Joining permission<select id="familyTreeJoinPolicy"><option value="direct" ${tree.joinPolicy==="direct"?"selected":""}>Join directly with the code</option><option value="approval" ${tree.joinPolicy==="approval"?"selected":""}>Require owner approval</option></select></label><button class="primary-button" type="button" data-family-tree-update>Save Settings</button><p class="form-error family-tree-settings-error" id="familyTreeSettingsError" role="alert"></p></div><div class="family-tree-invitation"><div><p class="eyebrow">Your family invitation code</p><strong class="family-tree-code">${escapeHtml(tree.inviteCode)}</strong><p class="field-note">Anyone with this code can request to join, subject to your settings.</p></div><div class="social-actions"><button class="secondary-button" type="button" data-family-tree-copy>Copy Code</button><button class="secondary-button" type="button" data-family-tree-share>Share Invitation</button><button class="text-button" type="button" data-family-tree-regenerate>Regenerate Code</button></div></div><label class="family-tree-transfer">Transfer ownership<select id="familyTreeNewOwner"><option value="">Choose a member</option>${memberOptions}</select><button class="secondary-button" type="button" data-family-tree-transfer>Transfer Ownership</button></label><button class="danger-button" type="button" data-family-tree-delete>Delete Family Tree</button>`;
+}
+
+function renderFamilyAddMemberForm(tree,members,selected) {
+  const host=$("familyTreeMemberActions");
+  const existing=$("familyTreeAddMemberForm");
+  if(existing){existing.remove();return;}
+  const panel=document.createElement("form");
+  panel.id="familyTreeAddMemberForm";
+  panel.className="family-tree-add-form";
+  panel.innerHTML=`<p class="eyebrow">Add a registered member</p><h3>Add a relative to ${escapeHtml(selected.profile?.handle?`@${selected.profile.handle}`:"this branch")}</h3><label>Username<input name="username" maxlength="20" required placeholder="Their registered username" /></label><label>Family role<select name="role">${familyRoleOptions("Cousin")}</select></label><label class="family-tree-custom-role">Custom role<input name="customRole" maxlength="40" placeholder="Enter a role" /></label><label>Relationship to this person<select name="relationshipType">${familyRelationshipOptions(familyRelationshipForRole("Cousin"))}</select></label><label>Position in the tree<select name="generation">${familyGenerationOptions(familyGenerationForRole("Cousin"))}</select></label><button class="primary-button" type="submit">Find Registered User</button><p class="form-error" role="alert"></p><div class="family-tree-found-user" hidden></div>`;
+  host.append(panel);
+  panel.elements.role.addEventListener("change",()=>{
+    panel.elements.generation.value=String(familyGenerationForRole(panel.elements.role.value));
+    panel.elements.relationshipType.value=familyRelationshipForRole(panel.elements.role.value);
+  });
+  panel.elements.username.focus();
+}
+
+async function addRelativeByUsername(event,tree,selected) {
+  event.preventDefault();
+  const form=event.currentTarget;
+  const errorHost=form.querySelector(".form-error");
+  const handle=form.elements.username.value.trim().replace(/^@/,"").toLowerCase();
+  if(!/^[a-z0-9._-]{3,20}$/.test(handle)){errorHost.textContent="Enter a valid registered username.";return;}
+  const submit=form.querySelector("button[type='submit']");
+  submit.disabled=true;errorHost.textContent="";
+  try{
+    const usernameSnapshot=await getDoc(doc(db,"usernames",handle));
+    if(!usernameSnapshot.exists())throw new Error("No registered app user has that username.");
+    const target=usernameSnapshot.data();
+    if(target.uid===currentUser.uid)throw new Error("You are already part of this tree.");
+    if(tree.memberIds.includes(target.uid))throw new Error("That person is already a member of this tree.");
+    const profileSnapshot=await getDoc(doc(db,"publicProfiles",target.uid));
+    if(!profileSnapshot.exists())throw new Error("That user's public profile is no longer available.");
+    const profile=profileSnapshot.data();
+    form.dataset.targetUid=target.uid;
+    form.dataset.targetHandle=profile.handle||target.username;
+    const found=form.querySelector(".family-tree-found-user");
+    found.hidden=false;
+    found.innerHTML=`<div class="family-tree-found-avatar">${escapeHtml(profile.avatarSymbol||profile.displayName?.[0]?.toUpperCase()||"🌿")}</div><div><strong>${escapeHtml(profile.displayName||"Mawaysu member")}</strong><p>@${escapeHtml(profile.handle||target.username)}</p>${profile.bio?`<p>${escapeHtml(profile.bio)}</p>`:""}</div><button class="primary-button" type="button" data-family-add-confirm>Confirm &amp; Add Member</button>`;
+    errorHost.textContent="Confirm the matched registered profile to add them to this tree.";
+    submit.disabled=false;
+  }catch(error){errorHost.textContent=error.message;submit.disabled=false;}
+}
+
+async function confirmAddFamilyTreeMember(tree,selected) {
+  const form=$("familyTreeAddMemberForm");
+  if(!form?.dataset.targetUid)return;
+  const errorHost=form.querySelector(".form-error");
+  const button=form.querySelector("[data-family-add-confirm]");
+  const role=form.elements.role.value==="Other / Custom Role"?form.elements.customRole.value.trim():form.elements.role.value;
+  if(!role||role.length>40){errorHost.textContent="Enter a family role of 1–40 characters.";return;}
+  button.disabled=true;errorHost.textContent="";
+  try{
+    await addFamilyTreeMember({
+      treeId:tree.id,userId:form.dataset.targetUid,role,
+      generation:Number(form.elements.generation.value),relatedTo:selected.uid,
+      relationshipType:form.elements.relationshipType.value,
+      actorId:currentUser.uid
+    });
+    toast(`@${form.dataset.targetHandle} added to this family tree`);
+    await renderFamilyTreeDetail(tree.id);
+  }catch(error){errorHost.textContent=error.message;button.disabled=false;}
+}
+
+async function saveFamilyTreeRole(event,tree,selected,owner) {
+  event.preventDefault();
+  const form=event.currentTarget;
+  const errorHost=$("familyTreeRoleError");
+  const role=form.elements.role.value==="Other / Custom Role"?form.elements.customRole.value.trim():form.elements.role.value;
+  const generation=Number(form.elements.generation.value);
+  const relatedTo=form.elements.relatedTo.value;
+  const relationshipType=relatedTo?form.elements.relationshipType.value:"self";
+  if(!role||role.length>40){errorHost.textContent="Enter a family role of 1–40 characters.";return;}
+  if(relatedTo===selected.uid){errorHost.textContent="A person cannot connect to themselves.";return;}
+  const submit=form.querySelector("button[type='submit']");
+  submit.disabled=true;errorHost.textContent="";
+  try{
+    const memberRef=doc(db,"familyTrees",tree.id,"members",selected.uid);
+    const treeRef=doc(db,"familyTrees",tree.id);
+    await runTransaction(db,async transaction=>{
+      const [treeSnapshot,memberSnapshot]=await Promise.all([transaction.get(treeRef),transaction.get(memberRef)]);
+      if(!treeSnapshot.exists()||!memberSnapshot.exists())throw new Error("The member or tree is no longer available.");
+      if(!owner&&selected.uid!==currentUser.uid)throw new Error("Only the selected member or tree creator can change this role.");
+      if(relatedTo&&(!treeSnapshot.data().memberIds.includes(relatedTo)||!(await transaction.get(doc(db,"familyTrees",tree.id,"members",relatedTo))).exists())){
+        throw new Error("Choose a member of this family tree.");
+      }
+      transaction.update(memberRef,{role,generation,relatedTo,relationshipType,updatedAt:serverTimestamp()});
+    });
+    await renderFamilyTreeDetail(tree.id);
+  }catch(error){errorHost.textContent=error.message;submit.disabled=false;}
+}
+
+async function removeFamilyTreeMember(tree,userId) {
+  const member=await getDoc(doc(db,"familyTrees",tree.id,"members",userId));
+  if(!member.exists())return;
+  const profile=await getDoc(doc(db,"publicProfiles",userId));
+  const handle=profile.exists()?profile.data().handle:"this member";
+  if(!confirm(`Remove @${handle} from this family tree? This will not affect their account or other family trees.`))return;
+  try{
+    await runTransaction(db,async transaction=>{
+      const treeRef=doc(db,"familyTrees",tree.id);
+      const memberRef=doc(db,"familyTrees",tree.id,"members",userId);
+      const relatedSnapshot=await transaction.get(query(collection(db,"familyTrees",tree.id,"members"),where("relatedTo","==",userId)));
+      const [treeSnapshot,memberSnapshot]=await Promise.all([transaction.get(treeRef),transaction.get(memberRef)]);
+      if(!treeSnapshot.exists()||!memberSnapshot.exists())throw new Error("This membership is no longer available.");
+      if(treeSnapshot.data().creatorId!==currentUser.uid)throw new Error("Only the tree creator can remove another member.");
+      transaction.update(treeRef,{
+        memberIds:treeSnapshot.data().memberIds.filter(id=>id!==userId),
+        lastMembershipChange:{action:"remove",actorId:currentUser.uid,memberId:userId},
+        updatedAt:serverTimestamp()
+      });
+      transaction.delete(memberRef);
+      relatedSnapshot.docs.forEach(item=>transaction.update(item.ref,{relatedTo:"",relationshipType:"self",updatedAt:serverTimestamp()}));
+    });
+    toast("Member removed from this family tree");
+    await renderFamilyTreeDetail(tree.id);
+  }catch(error){toast("Could not remove this member: "+error.message);}
+}
+
+async function leaveFamilyTree(tree) {
+  if(tree.creatorId===currentUser.uid){
+    toast("Transfer ownership before leaving, or delete this family tree.");
+    return;
+  }
+  if(!confirm(`Leave “${tree.name}”? This only removes you from this family tree.`))return;
+  try{
+    await runTransaction(db,async transaction=>{
+      const treeRef=doc(db,"familyTrees",tree.id);
+      const memberRef=doc(db,"familyTrees",tree.id,"members",currentUser.uid);
+      const relatedSnapshot=await transaction.get(query(collection(db,"familyTrees",tree.id,"members"),where("relatedTo","==",currentUser.uid)));
+      const [treeSnapshot,memberSnapshot]=await Promise.all([transaction.get(treeRef),transaction.get(memberRef)]);
+      if(!treeSnapshot.exists()||!memberSnapshot.exists())throw new Error("Your membership is no longer available.");
+      transaction.update(treeRef,{
+        memberIds:treeSnapshot.data().memberIds.filter(id=>id!==currentUser.uid),
+        lastMembershipChange:{action:"remove",actorId:currentUser.uid,memberId:currentUser.uid},
+        updatedAt:serverTimestamp()
+      });
+      transaction.delete(memberRef);
+      relatedSnapshot.docs.forEach(item=>transaction.update(item.ref,{relatedTo:"",relationshipType:"self",updatedAt:serverTimestamp()}));
+    });
+    location.hash="#family-trees";
+  }catch(error){toast("Could not leave this family tree: "+error.message);}
+}
+
+function showFamilyPublicProfile(member) {
+  const host=$("familyPublicProfilePanel");
+  if(!host||!member)return;
+  host.hidden=false;
+  host.innerHTML=member.profile
+    ?`<p class="eyebrow">Public Profile</p><strong>${escapeHtml(member.profile.displayName||"Mawaysu member")}</strong><p>@${escapeHtml(member.profile.handle||"")}</p>${member.profile.bio?`<p>${escapeHtml(member.profile.bio)}</p>`:""}`
+    :`<p class="field-note">This account's public profile is no longer available.</p>`;
+  host.scrollIntoView({block:"nearest",behavior:"smooth"});
+}
+
+async function saveFamilyTreeSettings(tree) {
+  const errorHost=$("familyTreeSettingsError");
+  errorHost.textContent="";
+  const name=$("familyTreeSettingName").value.trim();
+  if(!name){errorHost.textContent="Enter a tree name.";return;}
+  try{
+    await runTransaction(db,async transaction=>{
+      const reference=doc(db,"familyTrees",tree.id);
+      const snapshot=await transaction.get(reference);
+      if(!snapshot.exists()||snapshot.data().creatorId!==currentUser.uid)throw new Error("Only the tree creator can update settings.");
+      transaction.update(reference,{
+        name,description:$("familyTreeSettingDescription").value.trim(),
+        coverStyle:$("familyTreeCoverStyle").value,coverSymbol:$("familyTreeCoverSymbol").value,
+        joinPolicy:$("familyTreeJoinPolicy").value,
+        updatedAt:serverTimestamp()
+      });
+    });
+    toast("Family Tree settings saved");
+    await renderFamilyTreeDetail(tree.id);
+  }catch(error){errorHost.textContent="Could not save settings: "+error.message;}
+}
+
+async function copyFamilyTreeInvite(code) {
+  try{
+    await navigator.clipboard.writeText(code);
+    toast("Invitation code copied");
+  }catch(error){toast("Could not copy the invitation code: "+error.message);}
+}
+
+async function shareFamilyTreeInvite(tree) {
+  const text=`Join my Mawaysu family tree “${tree.name}” with code ${tree.inviteCode}.`;
+  try{
+    if(navigator.share)await navigator.share({title:`${tree.name} · Mawaysu`,text,url:`${location.origin}${location.pathname}#family-trees?join=${encodeURIComponent(tree.inviteCode)}`});
+    else await navigator.clipboard.writeText(`${text} ${location.origin}${location.pathname}#family-trees?join=${encodeURIComponent(tree.inviteCode)}`);
+  }catch(error){
+    if(error.name!=="AbortError")toast("Could not share the invitation: "+error.message);
+  }
+}
+
+async function regenerateFamilyTreeInvite(tree) {
+  if(!confirm("Create a new invitation code? The current code will stop working immediately."))return;
+  try{
+    let regenerated=false;
+    for(let attempt=0;attempt<5&&!regenerated;attempt++){
+      const nextCode=familyTreeInviteCode();
+      const nextInviteRef=doc(db,"familyTreeInvites",nextCode);
+      const oldInviteRef=doc(db,"familyTreeInvites",tree.inviteCode);
+      regenerated=await runTransaction(db,async transaction=>{
+        const [collision,treeSnapshot]=await Promise.all([transaction.get(nextInviteRef),transaction.get(doc(db,"familyTrees",tree.id))]);
+        if(collision.exists())return false;
+        if(!treeSnapshot.exists()||treeSnapshot.data().creatorId!==currentUser.uid)throw new Error("Only the tree creator can regenerate its invitation.");
+        transaction.set(nextInviteRef,{treeId:tree.id,createdBy:currentUser.uid,createdAt:serverTimestamp()});
+        transaction.delete(oldInviteRef);
+        transaction.update(doc(db,"familyTrees",tree.id),{inviteCode:nextCode,updatedAt:serverTimestamp()});
+        return true;
+      });
+    }
+    if(!regenerated)throw new Error("Could not reserve a new unique invitation code.");
+    toast("A new family invitation code is active");
+    await renderFamilyTreeDetail(tree.id);
+  }catch(error){toast("Could not regenerate the code: "+error.message);}
+}
+
+async function transferFamilyTreeOwner(tree,members) {
+  const nextOwnerId=$("familyTreeNewOwner").value;
+  if(!nextOwnerId){toast("Choose a current member to receive ownership.");return;}
+  const nextOwner=members.find(member=>member.uid===nextOwnerId);
+  const profile=nextOwner?await getDoc(doc(db,"publicProfiles",nextOwnerId)):null;
+  const handle=profile?.exists()?profile.data().handle:"this member";
+  if(!confirm(`Transfer ownership of “${tree.name}” to @${handle}? You will remain a member.`))return;
+  try{
+    await runTransaction(db,async transaction=>{
+      const reference=doc(db,"familyTrees",tree.id);
+      const snapshot=await transaction.get(reference);
+      if(!snapshot.exists()||snapshot.data().creatorId!==currentUser.uid||!snapshot.data().memberIds.includes(nextOwnerId)){
+        throw new Error("Ownership can only be transferred to a current member.");
+      }
+      transaction.update(reference,{creatorId:nextOwnerId,updatedAt:serverTimestamp()});
+    });
+    toast("Family Tree ownership transferred");
+    await renderFamilyTreeDetail(tree.id);
+  }catch(error){toast("Could not transfer ownership: "+error.message);}
+}
+
+async function deleteFamilyTree(tree) {
+  if(!confirm(`Delete “${tree.name}” for all members? This permanently removes the tree and its family roles.`))return;
+  if(!confirm("This cannot be undone. Delete this Family Tree?"))return;
+  try{
+    const members=await getDocs(collection(db,"familyTrees",tree.id,"members"));
+    const requests=await getDocs(collection(db,"familyTrees",tree.id,"joinRequests"));
+    const references=[
+      ...members.docs.filter(item=>item.id!==currentUser.uid).map(item=>item.ref),
+      ...requests.docs.map(item=>item.ref)
+    ];
+    for(let index=0;index<references.length;index+=350){
+      const batch=writeBatch(db);
+      references.slice(index,index+350).forEach(reference=>batch.delete(reference));
+      await batch.commit();
+    }
+    const finalBatch=writeBatch(db);
+    finalBatch.delete(doc(db,"familyTrees",tree.id,"members",currentUser.uid));
+    finalBatch.delete(doc(db,"familyTreeInvites",tree.inviteCode));
+    finalBatch.delete(doc(db,"familyTrees",tree.id));
+    await finalBatch.commit();
+    toast("Family Tree deleted");
+    location.hash="#family-trees";
+  }catch(error){toast("Could not delete the Family Tree: "+error.message);}
+}
+
+async function reviewFamilyTreeJoinRequest(tree,userId,approve) {
+  try{
+    if(approve){
+      const requestSnapshot=await getDoc(doc(db,"familyTrees",tree.id,"joinRequests",userId));
+      if(!requestSnapshot.exists()||requestSnapshot.data().state!=="pending")throw new Error("This join request is no longer pending.");
+      const request=requestSnapshot.data();
+      await addFamilyTreeMember({
+        treeId:tree.id,userId,role:"Cousin",generation:3,relatedTo:"",
+        actorId:currentUser.uid,joinRequest:true
+      });
+      toast("Join request approved");
+    }else{
+      await runTransaction(db,async transaction=>{
+        const requestRef=doc(db,"familyTrees",tree.id,"joinRequests",userId);
+        const snapshot=await transaction.get(requestRef);
+        if(!snapshot.exists()||snapshot.data().state!=="pending")throw new Error("This join request is no longer pending.");
+        transaction.update(requestRef,{state:"declined",reviewedAt:serverTimestamp()});
+      });
+      toast("Join request declined");
+    }
+    await renderFamilyTreeDetail(tree.id);
+  }catch(error){toast("Could not review the join request: "+error.message);}
+}
+
+function familyTreeSvg(tree,members,layout,theme,transparent) {
+  const cards=members.map(member=>{
+    const position=layout.positions.get(member.uid);
+    const profile=member.profile;
+    const username=profile?.handle?`@${profile.handle}`:"Former member";
+    const avatar=profile?.avatarSymbol||profile?.displayName?.[0]?.toUpperCase()||"🌿";
+    const role=member.role||"Family member";
+    return `<g transform="translate(${position.x} ${position.y})"><rect width="${position.width}" height="142" rx="18" fill="#281d29" stroke="${theme.accent}" stroke-width="2"/><circle cx="${position.width/2}" cy="38" r="25" fill="#493549"/><text x="${position.width/2}" y="46" text-anchor="middle" font-size="24" fill="#fff8f1">${escapeHtml(avatar)}</text><text x="${position.width/2}" y="82" text-anchor="middle" font-family="Arial,sans-serif" font-size="15" font-weight="700" fill="#fff8f1">${escapeHtml(username)}</text><text x="${position.width/2}" y="108" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" fill="${theme.leaf}">${escapeHtml(role)}</text>${member.uid===tree.creatorId?`<text x="${position.width/2}" y="128" text-anchor="middle" font-family="Arial,sans-serif" font-size="10" fill="#e7d9bb">Tree creator</text>`:""}</g>`;
+  }).join("");
+  const edges=layout.edges.map(edge=>`<path d="${edge.path}" fill="none" stroke="${theme.leaf}" stroke-width="4" stroke-linecap="round" opacity=".82"/>`).join("");
+  const trunk=`<path d="M ${layout.width/2} 8 C ${layout.width/2-34} ${layout.height*.35}, ${layout.width/2+38} ${layout.height*.65}, ${layout.width/2} ${layout.height-10}" fill="none" stroke="${theme.accent}" stroke-width="9" stroke-linecap="round" opacity=".46"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${layout.width*2}" height="${layout.height*2}" viewBox="0 0 ${layout.width} ${layout.height}"><defs><linearGradient id="background" x1="0" x2="1" y1="0" y2="1"><stop stop-color="${theme.background}"/><stop offset="1" stop-color="#24192a"/></linearGradient></defs>${transparent?"":`<rect width="100%" height="100%" fill="url(#background)"/>`}<text x="${layout.width/2}" y="32" text-anchor="middle" font-family="Georgia,serif" font-size="26" font-weight="700" fill="#fff8f1">${escapeHtml(tree.name)}</text>${trunk}${edges}${cards}<text x="${layout.width/2}" y="${layout.height-10}" text-anchor="middle" font-family="Arial,sans-serif" font-size="10" fill="#d2c6d0">Mawaysu Family Trees · a playful chosen family</text></svg>`;
+}
+
+async function downloadFamilyTree(tree,members,layout,theme) {
+  const transparent=$("familyTreeTransparent").checked;
+  try{
+    const svg=familyTreeSvg(tree,members,layout,theme,transparent);
+    const imageUrl=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml;charset=utf-8"}));
+    const image=new Image();
+    image.onload=()=>{
+      const canvas=document.createElement("canvas");
+      canvas.width=layout.width*2;canvas.height=layout.height*2;
+      const context=canvas.getContext("2d");
+      context.drawImage(image,0,0,canvas.width,canvas.height);
+      URL.revokeObjectURL(imageUrl);
+      canvas.toBlob(blob=>{
+        if(!blob){toast("Could not create the PNG image.");return;}
+        const link=document.createElement("a");
+        link.href=URL.createObjectURL(blob);
+        link.download=`${(tree.name||"family-tree").toLowerCase().replace(/[^a-z0-9]+/g,"-")}.png`;
+        link.click();
+        window.setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+      },"image/png");
+    };
+    image.onerror=()=>{URL.revokeObjectURL(imageUrl);toast("Could not render the family tree image.");};
+    image.src=imageUrl;
+  }catch(error){toast("Could not download the family tree: "+error.message);}
 }
 
 function handleConnectionSearchInput(event) {
@@ -2923,7 +3646,8 @@ async function saveProfilePage(event) {
     const batch=writeBatch(db);
     batch.set(doc(db,"users",currentUser.uid),{...data,updatedAt:serverTimestamp()},{merge:true});
     batch.set(doc(db,"publicProfiles",currentUser.uid),{
-      uid:currentUser.uid,handle:data.publicHandle,displayName,bio:data.publicBio,updatedAt:serverTimestamp()
+      uid:currentUser.uid,handle:data.publicHandle,displayName,bio:data.publicBio,
+      avatarSymbol:data.avatarSymbol,updatedAt:serverTimestamp()
     });
     if(data.publicHandle){
       batch.set(doc(db,"usernames",data.publicHandle),{
@@ -2952,7 +3676,7 @@ async function saveProfilePage(event) {
 
 async function exportUserData() {
   try {
-    const [likedNotes, pollVotes, accountRequests, postsByAuthor, postsByLegacyAuthor, commentsByAuthor, commentsByLegacyAuthor, connectionRequests, connections, affirmationShares, publicAffirmation] = await Promise.all([
+    const [likedNotes, pollVotes, accountRequests, postsByAuthor, postsByLegacyAuthor, commentsByAuthor, commentsByLegacyAuthor, connectionRequests, connections, affirmationShares, publicAffirmation, familyTreeSnapshot] = await Promise.all([
       getDocs(collection(db,"users",currentUser.uid,"likedNotes")),
       getDocs(collection(db,"users",currentUser.uid,"pollVotes")),
       getDocs(collection(db,"users",currentUser.uid,"accountRequests")),
@@ -2963,8 +3687,16 @@ async function exportUserData() {
       getDocs(query(socialCollections.requests,where("participantIds","array-contains",currentUser.uid))),
       getDocs(query(socialCollections.connections,where("memberIds","array-contains",currentUser.uid))),
       getDocs(query(socialCollections.shares,where("participantIds","array-contains",currentUser.uid))),
-      getDoc(doc(db,"publicAffirmations",currentUser.uid))
+      getDoc(doc(db,"publicAffirmations",currentUser.uid)),
+      getDocs(query(collection(db,"familyTrees"),where("memberIds","array-contains",currentUser.uid),limit(50)))
     ]);
+    const familyTrees=await Promise.all(familyTreeSnapshot.docs.map(async item=>{
+      const members=await getDocs(collection(db,"familyTrees",item.id,"members"));
+      return {
+        id:item.id,...item.data(),
+        members:members.docs.map(member=>({id:member.id,...member.data()}))
+      };
+    }));
     const authoredNotes = [...new Map([...postsByAuthor.docs,...postsByLegacyAuthor.docs].map(item=>[item.id,item])).values()];
     const authoredComments = [...new Map([...commentsByAuthor.docs,...commentsByLegacyAuthor.docs].map(item=>[item.ref.path,item])).values()];
     const downloadable={
@@ -2984,6 +3716,7 @@ async function exportUserData() {
         affirmationShares:affirmationShares.docs.map(item=>({id:item.id,...item.data()})),
         publicAffirmation:publicAffirmation.exists()?publicAffirmation.data():null
       },
+      familyTrees,
       community:{
         authoredNotes:authoredNotes.map(item=>({id:item.id,...item.data()})),
         comments:authoredComments.map(item=>({id:item.id,noteId:item.ref.parent.parent?.id,...item.data()})),
@@ -3672,7 +4405,7 @@ function renderArchive() {
   }
 }
 
-const renderers={home:renderHome,discover:renderDiscover,profile:renderProfile,learn:renderLearn,connections:renderConnections,journal:renderJournal,create:renderCreate,spaces:renderSpaces,growth:renderGrowth,archive:renderArchive,assessment:renderAssessment,quiz:renderQuiz,archetype:renderArchetypeResult,"color-analysis":renderColorAnalysisPage,"room-analysis":renderRoomAnalysisPage};
+const renderers={home:renderHome,discover:renderDiscover,profile:renderProfile,learn:renderLearn,connections:renderConnections,"family-trees":renderFamilyTrees,journal:renderJournal,create:renderCreate,spaces:renderSpaces,growth:renderGrowth,archive:renderArchive,assessment:renderAssessment,quiz:renderQuiz,archetype:renderArchetypeResult,"color-analysis":renderColorAnalysisPage,"room-analysis":renderRoomAnalysisPage};
 
 $("profileBtn").addEventListener("click",()=>location.hash="profile");
 $("moreBtn").addEventListener("click",()=>{$("moreDialog").showModal();});
