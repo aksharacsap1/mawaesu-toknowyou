@@ -42,6 +42,19 @@ export function familyRelationshipForRole(role) {
   return "relative";
 }
 
+export function familyEquationPlacement(relation) {
+  const placements = new Map([
+    ["Mother", { leftGeneration: 2, rightGeneration: 3, linkedMember: "right", relationshipType: "child" }],
+    ["Father", { leftGeneration: 2, rightGeneration: 3, linkedMember: "right", relationshipType: "child" }],
+    ["Daughter", { leftGeneration: 4, rightGeneration: 3, linkedMember: "left", relationshipType: "child" }],
+    ["Son", { leftGeneration: 4, rightGeneration: 3, linkedMember: "left", relationshipType: "child" }],
+    ["Brother", { leftGeneration: 3, rightGeneration: 3, linkedMember: "left", relationshipType: "sibling" }],
+    ["Sister", { leftGeneration: 3, rightGeneration: 3, linkedMember: "left", relationshipType: "sibling" }]
+  ]);
+  const placement = placements.get(relation);
+  return placement ? { ...placement, leftRole: relation } : null;
+}
+
 export function buildFamilyTreeLayout(members, options = {}) {
   const cardWidth = options.cardWidth || 188;
   const columnGap = options.columnGap || 42;

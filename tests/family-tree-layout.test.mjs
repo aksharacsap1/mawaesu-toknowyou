@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildFamilyTreeLayout,
+  familyEquationPlacement,
   familyGenerationForRole,
   familyRelationshipForRole,
   familyRoleGroups
@@ -18,6 +19,32 @@ test("family role groups cover suggested roles and their generations", () => {
   assert.equal(familyRelationshipForRole("Mother"), "parent");
   assert.equal(familyRelationshipForRole("Brother"), "sibling");
   assert.equal(familyRelationshipForRole("Spouse"), "spouse");
+});
+
+test("relationship equations place the selected roles in corresponding generations", () => {
+  for (const relation of ["Mother", "Father", "Daughter", "Son", "Brother", "Sister"]) {
+    const placement = familyEquationPlacement(relation);
+    const left = { uid: "left", role: placement.leftRole, generation: placement.leftGeneration };
+    const right = { uid: "right", role: "Family member", generation: placement.rightGeneration };
+    const related = placement.linkedMember === "left" ? left : right;
+    const other = related === left ? right : left;
+    related.relatedTo = other.uid;
+    related.relationshipType = placement.relationshipType;
+    const layout = buildFamilyTreeLayout([left, right]);
+
+    assert.equal(layout.positions.get("left").generation, placement.leftGeneration);
+    assert.equal(layout.positions.get("right").generation, placement.rightGeneration);
+    assert.ok(layout.edges.some(edge =>
+      edge.from === other.uid && edge.to === related.uid
+        && edge.relationshipType === placement.relationshipType
+    ));
+  }
+  assert.deepEqual(familyEquationPlacement("Mother"), {
+    leftGeneration: 2, rightGeneration: 3, linkedMember: "right",
+    relationshipType: "child", leftRole: "Mother"
+  });
+  assert.equal(familyEquationPlacement("Cousin"), null);
+  assert.equal(familyEquationPlacement("constructor"), null);
 });
 
 test("tree layout places generations on separate rows and connects relatives", () => {

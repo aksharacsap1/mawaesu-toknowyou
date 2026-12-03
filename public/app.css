@@ -393,6 +393,11 @@ body.dark[data-route="room-analysis"] .room-plan-saved{background:#1d2924}
 .family-tree-visual-heading p:not(.eyebrow){margin:0;color:var(--muted);line-height:1.5}
 .family-tree-transparent{display:flex;align-items:center;gap:8px;flex:none;color:var(--muted);font-size:.82rem}
 .family-tree-transparent input{width:18px;accent-color:var(--forest)}
+.family-tree-equation{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.8fr);align-items:center;gap:18px;padding:clamp(16px,3vw,24px)}
+.family-tree-equation h2{margin:3px 0;font:1.45rem var(--serif)}
+.family-tree-equation-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,.7fr) minmax(0,1fr) auto;align-items:end;gap:10px}
+.family-tree-equation-form>button{min-height:42px}
+.family-tree-equation-form>.form-error{grid-column:1/-1;margin:0}
 .family-tree-scroll{max-width:100%;overflow:auto;border:1px solid var(--line);border-radius:14px;background:radial-gradient(ellipse at 50% 20%,color-mix(in srgb,var(--family-tree-accent) 16%,transparent),transparent 60%),linear-gradient(160deg,var(--family-tree-bg),#211b27)}
 .family-tree-canvas{position:relative;margin:0 auto}
 .family-tree-branches{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
@@ -443,6 +448,8 @@ body.dark[data-route="room-analysis"] .room-plan-saved{background:#1d2924}
   .family-tree-workspace-nav>span{width:100%;order:3}
   .family-tree-visual-heading,.family-tree-member-heading,.family-tree-invitation{align-items:flex-start;flex-direction:column}
   .family-tree-transparent{align-self:flex-start}
+  .family-tree-equation,.family-tree-equation-form{grid-template-columns:1fr}
+  .family-tree-equation-form>.form-error{grid-column:1}
   .family-tree-member-buttons{justify-content:flex-start}
   .family-tree-role-form,.family-tree-add-form,.family-tree-settings-grid{grid-template-columns:1fr}
   .family-tree-role-form>button,.family-tree-role-form>.form-error,.family-tree-add-form>button,.family-tree-add-form>.form-error,.family-tree-add-form>.eyebrow,.family-tree-add-form h3,.family-tree-settings-grid>.form-error,.family-tree-settings-grid>button{grid-column:1}

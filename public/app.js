@@ -16,7 +16,7 @@ import {
   availableTimeOfDayPalettes
 } from "./design-intelligence.js";
 import {
-  buildFamilyTreeLayout, familyGenerationForRole, familyRelationshipForRole, familyRoleGroups
+  buildFamilyTreeLayout, familyEquationPlacement, familyGenerationForRole, familyRelationshipForRole, familyRoleGroups
 } from "./family-tree-layout.mjs";
 
 const firebaseConfig = {
@@ -1262,6 +1262,13 @@ function familyRelationshipOptions(selected="relative") {
   return relationships.map(([value,label])=>`<option value="${value}" ${selected===value?"selected":""}>${label}</option>`).join("");
 }
 
+function renderFamilyTreeEquation(members,owner) {
+  if(!owner)return `<section class="family-tree-equation panel"><p class="eyebrow">Relationship equation</p><p class="field-note">The tree creator can arrange members here by choosing a person, their relationship, and another person.</p></section>`;
+  const memberOptions=members.map(member=>`<option value="${escapeHtml(member.uid)}">${escapeHtml(member.profile?.handle?`@${member.profile.handle}`:"Former member")} · ${escapeHtml(member.role||"Family member")}</option>`).join("");
+  const relationships=["Mother","Father","Daughter","Son","Brother","Sister"];
+  return `<section class="family-tree-equation panel"><div><p class="eyebrow">Arrange members with a relationship</p><h2>Relationship Equation</h2><p class="field-note">The left member takes the selected role relative to the right member. Their positions update on the tree.</p></div><form id="familyTreeEquationForm" class="family-tree-equation-form"><label>Left member<select name="leftMember" required><option value="">Choose a member</option>${memberOptions}</select></label><label>Relationship<select name="relationship" required><option value="">Choose a relation</option>${relationships.map(relation=>`<option value="${relation}">${relation}</option>`).join("")}</select></label><label>Right member<select name="rightMember" required><option value="">Choose a member</option>${memberOptions}</select></label><button class="primary-button" type="submit">Arrange on Tree</button><p class="form-error" id="familyTreeEquationError" role="alert"></p></form></section>`;
+}
+
 function familyTreeRouteId() {
   const route=location.hash.replace(/^#/,"");
   return new URLSearchParams(route.split("?")[1]||"").get("tree");
@@ -1555,7 +1562,7 @@ function renderFamilyTreeWorkspace(tree,members,own,creator,requests,theme) {
     const avatar=profile?.avatarSymbol||profile?.displayName?.[0]?.toUpperCase()||"🌿";
     return `<div class="family-tree-node" style="left:${position.x}px;top:${position.y}px;width:${position.width}px"><button class="family-tree-member-card ${member.uid===selectedMember?.uid?"selected":""}" type="button" data-family-tree-member="${escapeHtml(member.uid)}" aria-pressed="${member.uid===selectedMember?.uid}"><span class="family-tree-avatar">${escapeHtml(avatar)}</span><strong>${escapeHtml(name)}</strong><span class="family-tree-role">${escapeHtml(role)}</span>${member.uid===tree.creatorId?`<small>Tree creator</small>`:""}</button></div>`;
   }).join("");
-  routeContent.innerHTML=`<div class="family-tree-workspace" style="--family-tree-bg:${theme.background};--family-tree-accent:${theme.accent};--family-tree-leaf:${theme.leaf}">${pageHeading("Connections · Family Trees",escapeHtml(tree.name),"")}<div class="family-tree-workspace-nav"><a class="secondary-button" href="#family-trees">← My Family Trees</a><span>${members.length} ${members.length===1?"member":"members"} · Your role: ${escapeHtml(own.role)}</span><button class="secondary-button" type="button" data-family-tree-download>Download Family Tree PNG</button></div>${tree.description?`<p class="family-tree-description">${escapeHtml(tree.description)}</p>`:""}<section class="family-tree-visual-panel panel"><div class="family-tree-visual-heading"><div><p class="eyebrow">A family, arranged your way</p><h2>${escapeHtml(tree.name)}</h2><p>Choose a person to view their role, move them between generations, or add a relative.</p></div><label class="family-tree-transparent"><input id="familyTreeTransparent" type="checkbox" /> Transparent PNG</label></div><div class="family-tree-scroll"><div class="family-tree-canvas" id="familyTreeCanvas" style="width:${layout.width}px;height:${layout.height}px"><svg class="family-tree-branches" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-label="Branching family tree connecting ${members.length} members">${trunk}${edges}</svg>${cards}</div></div></section><section class="family-tree-member-actions panel" id="familyTreeMemberActions">${renderFamilyMemberActions(tree,members,selectedMember,own,owner)}</section>${owner?renderFamilyTreeJoinRequests(requests):""}<details class="panel family-tree-settings"><summary>Family Tree Settings</summary>${owner?renderFamilyTreeOwnerSettings(tree,members):`<p class="field-note">Tree settings are managed by @${escapeHtml(creator?.handle||"the creator")}. You can update your own role or leave this tree.</p><button class="danger-button" type="button" data-family-tree-leave>Leave this Family Tree</button>`}</details><p class="family-tree-footnote">Family roles are playful and user-defined. They do not imply biological relationships.</p></div>`;
+  routeContent.innerHTML=`<div class="family-tree-workspace" style="--family-tree-bg:${theme.background};--family-tree-accent:${theme.accent};--family-tree-leaf:${theme.leaf}">${pageHeading("Connections · Family Trees",escapeHtml(tree.name),"")}<div class="family-tree-workspace-nav"><a class="secondary-button" href="#family-trees">← My Family Trees</a><span>${members.length} ${members.length===1?"member":"members"} · Your role: ${escapeHtml(own.role)}</span><button class="secondary-button" type="button" data-family-tree-download>Download Family Tree PNG</button></div>${tree.description?`<p class="family-tree-description">${escapeHtml(tree.description)}</p>`:""}<section class="family-tree-visual-panel panel"><div class="family-tree-visual-heading"><div><p class="eyebrow">A family, arranged your way</p><h2>${escapeHtml(tree.name)}</h2><p>Choose a person to view their role, move them between generations, or add a relative.</p></div><label class="family-tree-transparent"><input id="familyTreeTransparent" type="checkbox" /> Transparent PNG</label></div><div class="family-tree-scroll"><div class="family-tree-canvas" id="familyTreeCanvas" style="width:${layout.width}px;height:${layout.height}px"><svg class="family-tree-branches" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-label="Branching family tree connecting ${members.length} members">${trunk}${edges}</svg>${cards}</div></div></section>${renderFamilyTreeEquation(members,owner)}<section class="family-tree-member-actions panel" id="familyTreeMemberActions">${renderFamilyMemberActions(tree,members,selectedMember,own,owner)}</section>${owner?renderFamilyTreeJoinRequests(requests):""}<details class="panel family-tree-settings"><summary>Family Tree Settings</summary>${owner?renderFamilyTreeOwnerSettings(tree,members):`<p class="field-note">Tree settings are managed by @${escapeHtml(creator?.handle||"the creator")}. You can update your own role or leave this tree.</p><button class="danger-button" type="button" data-family-tree-leave>Leave this Family Tree</button>`}</details><p class="family-tree-footnote">Family roles are playful and user-defined. They do not imply biological relationships.</p></div>`;
   document.querySelectorAll("[data-family-tree-member]").forEach(button=>button.addEventListener("click",()=>{
     const query=new URLSearchParams(location.hash.split("?")[1]||"");
     query.set("tree",tree.id);
@@ -1563,6 +1570,7 @@ function renderFamilyTreeWorkspace(tree,members,own,creator,requests,theme) {
     location.hash=`family-trees?${query}`;
   }));
   document.querySelector("[data-family-tree-download]").addEventListener("click",()=>downloadFamilyTree(tree,members,layout,theme));
+  document.getElementById("familyTreeEquationForm")?.addEventListener("submit",event=>saveFamilyTreeEquation(event,tree));
   $("familyTreeMemberActions").addEventListener("click",event=>{
     if(event.target.closest("[data-family-add-relative]"))renderFamilyAddMemberForm(tree,members,selectedMember);
     const addConfirm=event.target.closest("[data-family-add-confirm]");
@@ -1698,6 +1706,53 @@ async function saveFamilyTreeRole(event,tree,selected,owner) {
       }
       transaction.update(memberRef,{role,generation,relatedTo,relationshipType,updatedAt:serverTimestamp()});
     });
+    await renderFamilyTreeDetail(tree.id);
+  }catch(error){errorHost.textContent=error.message;submit.disabled=false;}
+}
+
+async function saveFamilyTreeEquation(event,tree) {
+  event.preventDefault();
+  const form=event.currentTarget;
+  const errorHost=$("familyTreeEquationError");
+  const leftUid=form.elements.leftMember.value;
+  const rightUid=form.elements.rightMember.value;
+  const relation=form.elements.relationship.value;
+  const placement=familyEquationPlacement(relation);
+  if(!placement){errorHost.textContent="Choose Mother, Father, Daughter, Son, Brother, or Sister.";return;}
+  if(!leftUid||!rightUid){errorHost.textContent="Choose both family members.";return;}
+  if(leftUid===rightUid){errorHost.textContent="Choose two different members.";return;}
+  const submit=form.querySelector("button[type='submit']");
+  submit.disabled=true;errorHost.textContent="";
+  try{
+    const treeRef=doc(db,"familyTrees",tree.id);
+    const leftRef=doc(db,"familyTrees",tree.id,"members",leftUid);
+    const rightRef=doc(db,"familyTrees",tree.id,"members",rightUid);
+    await runTransaction(db,async transaction=>{
+      const [treeSnapshot,leftSnapshot,rightSnapshot]=await Promise.all([
+        transaction.get(treeRef),transaction.get(leftRef),transaction.get(rightRef)
+      ]);
+      if(!treeSnapshot.exists()||treeSnapshot.data().status!=="active"||!leftSnapshot.exists()||!rightSnapshot.exists()){
+        throw new Error("The tree or selected members are no longer available.");
+      }
+      const latestTree=treeSnapshot.data();
+      if(latestTree.creatorId!==currentUser.uid)throw new Error("Only the tree creator can arrange relationships.");
+      if(!latestTree.memberIds.includes(leftUid)||!latestTree.memberIds.includes(rightUid)){
+        throw new Error("Choose two current members of this family tree.");
+      }
+      const timestamp=serverTimestamp();
+      const leftUpdate={role:placement.leftRole,generation:placement.leftGeneration,updatedAt:timestamp};
+      const rightUpdate={generation:placement.rightGeneration,updatedAt:timestamp};
+      if(placement.linkedMember==="right"){
+        rightUpdate.relatedTo=leftUid;
+        rightUpdate.relationshipType=placement.relationshipType;
+      }else{
+        leftUpdate.relatedTo=rightUid;
+        leftUpdate.relationshipType=placement.relationshipType;
+      }
+      transaction.update(leftRef,leftUpdate);
+      transaction.update(rightRef,rightUpdate);
+    });
+    toast(`${relation} relationship arranged on the tree`);
     await renderFamilyTreeDetail(tree.id);
   }catch(error){errorHost.textContent=error.message;submit.disabled=false;}
 }
