@@ -2,7 +2,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebas
 import {
   getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
   sendPasswordResetEmail, onAuthStateChanged, setPersistence, browserLocalPersistence,
-  signOut, updateProfile, deleteUser, EmailAuthProvider, reauthenticateWithCredential
+  browserSessionPersistence, inMemoryPersistence, signOut, updateProfile, deleteUser,
+  EmailAuthProvider, reauthenticateWithCredential
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
 import {
   getFirestore, doc, setDoc, getDoc, getDocs, collection, deleteDoc,
@@ -33,7 +34,20 @@ const familyTreeCovers=[
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-await setPersistence(auth, browserLocalPersistence);
+let authPersistenceNotice="";
+try {
+  await setPersistence(auth, browserLocalPersistence);
+} catch (localPersistenceError) {
+  console.warn("Long-term sign-in storage is unavailable; trying session storage.",localPersistenceError);
+  authPersistenceNotice="Your browser blocks long-term sign-in storage. You may need to sign in again in a new browser session.";
+  try {
+    await setPersistence(auth, browserSessionPersistence);
+  } catch (sessionPersistenceError) {
+    console.warn("Session sign-in storage is unavailable; keeping sign-in for this tab only.",sessionPersistenceError);
+    await setPersistence(auth, inMemoryPersistence);
+    authPersistenceNotice="Your browser cannot save sign-in. You may need to sign in again after reloading or closing this tab.";
+  }
+}
 const db = getFirestore(app);
 
 const $ = (id) => document.getElementById(id);
@@ -446,14 +460,16 @@ function friendlyAuthError(error) {
   if (code.includes("network")) return "Check your connection and try again.";
   return error.message || "Unable to complete that request.";
 }
-$("loginBtn").addEventListener("click", async () => {
+$("loginForm").addEventListener("submit", async event => {
+  event.preventDefault();
   const email = $("loginEmail").value.trim(), password = $("loginPassword").value;
   $("loginBtn").disabled = true; $("loginError").textContent = "";
   try { await signInWithEmailAndPassword(auth,email,password); }
   catch(error){ $("loginError").textContent = friendlyAuthError(error); }
   finally { $("loginBtn").disabled = false; }
 });
-$("signupBtn").addEventListener("click", async () => {
+$("signupForm").addEventListener("submit", async event => {
+  event.preventDefault();
   const name = $("signupName").value.trim(), email = $("signupEmail").value.trim(), password = $("signupPassword").value;
   $("signupError").textContent = "";
   if (!name || !email || !password) { $("signupError").textContent="Complete all fields."; return; }
@@ -469,7 +485,8 @@ $("signupBtn").addEventListener("click", async () => {
   } catch(error){ $("signupError").textContent=friendlyAuthError(error); }
   finally { $("signupBtn").disabled=false; }
 });
-$("resetBtn").addEventListener("click", async () => {
+$("forgotForm").addEventListener("submit", async event => {
+  event.preventDefault();
   const email=$("forgotEmail").value.trim(); $("forgotError").textContent="";
   if(!email){$("forgotError").textContent="Enter your email.";return;}
   try { await sendPasswordResetEmail(auth,email); $("forgotError").textContent="If that account exists, a reset email has been sent."; }
@@ -4520,6 +4537,8 @@ onAuthStateChanged(auth,async(user)=>{
     $("authView").hidden=showLanding;
     if(!showLanding){
       authMode(isLoginPath()&&incomingParams.get("mode")==="signup"?"signup":"login");
+      $("authPersistenceNotice").textContent=authPersistenceNotice;
+      $("authPersistenceNotice").hidden=!authPersistenceNotice;
     }
     return;
   }

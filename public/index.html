@@ -82,39 +82,41 @@
           <img src="logo.png" alt="" />
           <span><strong>Mawaysu</strong><small>To know you, Be you.</small></span>
         </div>
+        <p id="authPersistenceNotice" class="field-note" role="status" hidden></p>
         <div id="authForms">
-          <div id="loginForm" class="auth-form">
+          <form id="loginForm" class="auth-form" method="post" action="/login">
             <p class="eyebrow">Welcome back</p>
             <h2 id="authTitle">Sign in</h2>
-            <label>Email<input id="loginEmail" type="email" autocomplete="email" /></label>
-            <label>Password<input id="loginPassword" type="password" autocomplete="current-password" /></label>
+            <label>Email<input id="loginEmail" name="email" type="email" autocomplete="email" required /></label>
+            <label>Password<input id="loginPassword" name="password" type="password" autocomplete="current-password" required /></label>
             <p id="loginError" class="form-error" role="alert"></p>
-            <button id="loginBtn" class="primary-button" type="button">Continue</button>
+            <button id="loginBtn" class="primary-button" type="submit">Continue</button>
             <div class="auth-links">
               <button class="text-button" type="button" data-auth="signup">Create account</button>
               <button class="text-button" type="button" data-auth="forgot">Forgot password</button>
             </div>
-          </div>
-          <div id="signupForm" class="auth-form" hidden>
+          </form>
+          <form id="signupForm" class="auth-form" method="post" action="/login" hidden>
             <p class="eyebrow">Begin gently</p>
             <h2>Create account</h2>
-            <label>Display name<input id="signupName" type="text" autocomplete="name" /></label>
-            <label>Email<input id="signupEmail" type="email" autocomplete="email" /></label>
-            <label>Password<input id="signupPassword" type="password" autocomplete="new-password" /></label>
+            <label>Display name<input id="signupName" name="displayName" type="text" autocomplete="name" required /></label>
+            <label>Email<input id="signupEmail" name="email" type="email" autocomplete="email" required /></label>
+            <label>Password<input id="signupPassword" name="password" type="password" autocomplete="new-password" required /></label>
             <p class="field-note">Use at least 8 characters, including upper- and lowercase letters, a number, and a symbol.</p>
             <p id="signupError" class="form-error" role="alert"></p>
-            <button id="signupBtn" class="primary-button" type="button">Create my space</button>
+            <button id="signupBtn" class="primary-button" type="submit">Create my space</button>
             <button class="text-button" type="button" data-auth="login">Already have an account</button>
-          </div>
-          <div id="forgotForm" class="auth-form" hidden>
+          </form>
+          <form id="forgotForm" class="auth-form" method="post" action="/login" hidden>
             <p class="eyebrow">Account recovery</p>
             <h2>Reset password</h2>
-            <label>Email<input id="forgotEmail" type="email" autocomplete="email" /></label>
+            <label>Email<input id="forgotEmail" name="email" type="email" autocomplete="email" required /></label>
             <p id="forgotError" class="form-error" role="alert"></p>
-            <button id="resetBtn" class="primary-button" type="button">Send reset email</button>
+            <button id="resetBtn" class="primary-button" type="submit">Send reset email</button>
             <button class="text-button" type="button" data-auth="login">Back to sign in</button>
-          </div>
+          </form>
         </div>
+        <a class="auth-home-link" href="/">← Back to Mawaysu home</a>
       </section>
     </main>
   </div>
